@@ -14,7 +14,7 @@ const VIEWS = {
 const NAV_OF = { review: "words", settings: "home" };
 
 const nav = document.getElementById("nav"), root = document.getElementById("view");
-nav.append(h("div.logo", {}, "あ"));
+nav.append(h("img.logo", { src: "img/icon-192.png", alt: "にほんご" }));
 TABS.forEach(([id, label, ic]) => nav.append(h("a", { href: "#/" + id, "data-tab": id, html: icon(ic) + `<span>${label}</span>` })));
 
 let cleanup = null, token = 0;
