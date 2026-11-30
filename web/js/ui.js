@@ -76,7 +76,7 @@ export const confirmBox = (msg, ok = "确定", danger = false) => dialog(done =>
   h("p", { style: { marginBottom: "16px", fontWeight: 600 } }, msg),
   h("div.row", { style: { justifyContent: "flex-end" } }, h("button.btn.ghost", { onclick: () => done(false) }, "取消"), h("button.btn." + (danger ? "danger" : "primary"), { onclick: () => done(true) }, ok))]);
 export const promptBox = (msg, { type = "text", placeholder = "", value = "" } = {}) => dialog(done => {
-  const inp = h("input", { type, placeholder, value, onkeydown: e => { if (e.key === "Enter") done(inp.value); } });
+  const inp = h("input", { type, placeholder, value, onkeydown: e => { if (e.key === "Enter" && !e.isComposing) done(inp.value); } });
   return [h("p", { style: { marginBottom: "10px", fontWeight: 600 } }, msg), inp,
     h("div.row", { style: { justifyContent: "flex-end", marginTop: "14px" } }, h("button.btn.ghost", { onclick: () => done(null) }, "取消"), h("button.btn.primary", { onclick: () => done(inp.value) }, "确定"))];
 });
@@ -105,4 +105,6 @@ export function header(title, { sub, back, actions } = {}) {
 }
 export const fmtDate = ts => { const d = new Date(ts * 1000); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 export const copyText = async t => { try { await navigator.clipboard.writeText(t); toast("已复制"); } catch { toast("复制失败"); } };
+/** 按句末标点把一段话切成句子（引号收尾归前一句） */
+export const sentences = t => ((t || "").match(/[^。！？!?\n]+[。！？!?]*[」』”）)]*/g) || []).map(x => x.trim()).filter(Boolean);
 export const jaOnly = t => (t || "").replace(/[（(][^）)]*[）)]/g, "").trim(); // 朗读时去掉括号里的读音/说明

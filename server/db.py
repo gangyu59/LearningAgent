@@ -45,6 +45,8 @@ def init() -> None:
         if "ended" not in {r["name"] for r in c.execute("PRAGMA table_info(chat_sessions)")}:
             c.execute("ALTER TABLE chat_sessions ADD COLUMN ended INTEGER DEFAULT 0")  # 老数据库补列；老记录视为已结束
             c.execute("UPDATE chat_sessions SET ended=1")
+        if "title" not in {r["name"] for r in c.execute("PRAGMA table_info(chat_sessions)")}:
+            c.execute("ALTER TABLE chat_sessions ADD COLUMN title TEXT DEFAULT ''")  # 用户给历史对话起的小标题
 
 
 @contextmanager

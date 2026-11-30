@@ -1,9 +1,9 @@
 /* 单词：词典（本地 605 词 + AI 查询）/ 翻译助手 / 生词本。 */
-import { h, header, seg, chips, spinner, empty, toast, iconBtn, ico, sheet, confirmBox, copyText } from "../ui.js";
+import { h, header, seg, chips, spinner, empty, toast, iconBtn, ico, sheet, copyText } from "../ui.js";
 import { api, errBox } from "../api.js";
 import { settings, content, wordbook, cardFromEntry, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
-import { bindSpeak } from "../audio.js";
+import { bindSpeak, say, stopAll, unlock, prefetch } from "../audio.js";
 import { showAnalyze } from "../analyze.js";
 
 const TABS = [["dict", "词典"], ["translate", "翻译"], ["book", "生词本"]];
@@ -142,13 +142,67 @@ async function translate(body, cleanups) {
 }
 
 /* ═════════════ 生词本 ═════════════ */
-async function book(body) {
+async function book(body, cleanups) {
   const st = { filter: "all", q: "", items: [], total: 0, stats: null };
   const bar = h("div"), search = h("input", { type: "search", placeholder: "搜索生词", oninput: () => { st.q = search.value.trim(); reload(); } });
   const list = h("div.list"), more = h("div");
   const FILTERS = [["all", "全部"], ["due", "待复习"], ["new", "新词"], ["weak", "易错"], ["mastered", "已掌握"]];
 
+  /* 一键朗读：当前筛选下的所有生词，按列表顺序读「单词 → 所在句子」 */
+  let playing = null;
+  const playBtn = h("button.btn.primary.block.play-all", { onclick: () => (playing ? stopPlay() : playAll()) }, "▶ 一键朗读");
+  function stopPlay(silence = true) {
+    if (!playing) return;
+    playing = null; playBtn.textContent = "▶ 一键朗读"; playBtn.classList.remove("on");
+    list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing"));
+    if (silence) stopAll();
+  }
+  const query = offset => `api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=200&offset=${offset}`;
+  async function playAll() {
+    if (!st.items.length) return toast("没有可以朗读的生词");
+    unlock(); stopAll();
+    const run = playing = {};
+    playBtn.textContent = "■ 停止朗读"; playBtn.classList.add("on");
+    try {
+      while (st.items.length < st.total) {            // 还没加载的词先全部取回来
+        const r = await api.get(query(st.items.length));
+        if (playing !== run) return;
+        if (!r.items.length) break;
+        st.items.push(...r.items); st.total = r.total;
+      }
+    } catch (e) { toast(e.message); return stopPlay(); }
+    draw();
+    const queue = [...st.items];
+    for (let i = 0; i < queue.length; i++) {
+      if (playing !== run) return;
+      const c = queue[i], row = list.querySelector(`[data-id="${c.id}"]`);
+      if (!row) continue;                              // 播放途中被删掉的词
+      list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing"));
+      row.classList.add("playing"); row.scrollIntoView({ block: "center", behavior: "smooth" });
+      playBtn.textContent = `■ 停止朗读（${i + 1} / ${queue.length}）`;
+      if (c.example_ja) prefetch(c.example_ja);
+      await say(c.kana || c.word);
+      if (playing !== run) return;
+      if (c.example_ja && row.isConnected) await say(c.example_ja);
+    }
+    if (playing === run) stopPlay(false);
+  }
+  // 点单条朗读时结束整体朗读
+  list.addEventListener("click", e => { if (e.target.closest('[aria-label="朗读"]')) stopPlay(false); }, true);
+  cleanups.push(() => stopPlay());
+
+  async function removeCard(c) {
+    try { await api.del("api/cards/" + c.id); } catch (e) { return toast(e.message); }
+    list.querySelector(`[data-id="${c.id}"]`)?.remove();
+    st.items = st.items.filter(x => x.id !== c.id); st.total--;
+    toast(`已删除「${c.word}」`);
+    try { st.stats = await api.get("api/stats"); await wordbook.load(true); } catch { /* 下次刷新再同步 */ }
+    drawBar();
+    if (!st.items.length) reload();
+  }
+
   async function reload() {
+    stopPlay();
     list.textContent = ""; list.append(spinner());
     try {
       const [r, s] = await Promise.all([api.get(`api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=50`), api.get("api/stats")]);
@@ -159,12 +213,17 @@ async function book(body) {
     const r = await api.get(`api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=50&offset=${st.items.length}`);
     st.items.push(...r.items); draw();
   }
-  function draw() {
+  function drawBar() {
     const s = st.stats;
     bar.textContent = "";
     bar.append(h("div.row.wrap", {}, h("div.grow.small.muted", {}, `共 ${s.total_cards} 个 · 待复习 ${s.due} · 已掌握 ${s.mastered}`),
       h("button.btn.sm", { onclick: openImport }, "从词库导入"), h("button.btn.sm.primary", { onclick: openAdd }, ico("plus"), " 添加")),
       h("div", { style: { height: "10px" } }), h("div.chips.scroll", {}, ...FILTERS.map(([v, t]) => h("button.chip" + (st.filter === v ? ".on" : ""), { onclick: () => { st.filter = v; reload(); } }, t))));
+  }
+  function draw() {
+    const s = st.stats;
+    drawBar();
+    playBtn.hidden = !st.items.length;
     list.textContent = "";
     if (!st.items.length) {
       list.append(st.q || st.filter !== "all" ? empty("🔎", "没有符合的词") : empty("📒", "生词本是空的", "在词典里点 ＋ 添加，或从词库批量导入 N5 基础词", h("button.btn.primary", { onclick: openImport }, "导入 N5 词库")));
@@ -179,13 +238,15 @@ async function book(body) {
     const row = h("div.card.tap", { onclick: () => { open.hidden = !open.hidden; } },
       h("div.row", {}, h("div.grow", {}, h("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", flexWrap: "wrap" } }, h("b.ja", { style: { fontSize: "19px" } }, c.word),
         c.kana ? h("span.muted", {}, c.kana) : null, h("span.badge" + (nextTxt === "待复习" ? ".pink" : ""), {}, nextTxt)), h("div.muted", {}, c.meaning || "（没有释义）")),
-        bindSpeak(iconBtn("speaker", "朗读", null), () => c.kana || c.word)),
+        bindSpeak(iconBtn("speaker", "朗读", null), () => c.kana || c.word),
+        iconBtn("trash", "删除", ev => { ev.stopPropagation(); ev.currentTarget.disabled = true; removeCard(c); })),
+      c.example_ja ? h("div.card-ex.ja", {}, c.example_ja) : null,
       open);
+    row.dataset.id = c.id;
     open.append(
       c.example_ja ? h("div.ex", {}, bindSpeak(iconBtn("speaker", "朗读", null), () => c.example_ja), h("div.grow", {}, h("div.ja-t", {}, c.example_ja), c.example_zh ? h("div.zh", {}, c.example_zh) : null)) : null,
       c.note ? h("div.note-box", {}, c.note) : null,
-      h("div.row.small.faint", { style: { marginTop: "8px" } }, h("span.grow", {}, `复习 ${c.reps} 次 · 忘记 ${c.lapses} 次` + (c.source ? " · 来源：" + ({ dict: "词典", chat: "对话", analyze: "句子解析", translate: "翻译", ai: "AI 查词", import: "词库导入", manual: "手动" }[c.source] || c.source) : "")),
-        h("button.btn.sm.danger", { onclick: async ev => { ev.stopPropagation(); if (await confirmBox(`删除「${c.word}」？复习记录也会一起删掉。`, "删除", true)) { await api.del("api/cards/" + c.id); toast("已删除"); reload(); } } }, ico("trash"), " 删除")));
+      h("div.row.small.faint", { style: { marginTop: "8px" } }, h("span.grow", {}, `${new Date(c.created_at * 1000).toLocaleDateString("zh-CN")} 加入 · 复习 ${c.reps} 次 · 忘记 ${c.lapses} 次` + (c.source ? " · 来源：" + ({ dict: "词典", chat: "对话", analyze: "句子解析", translate: "翻译", ai: "AI 查词", import: "词库导入", manual: "手动" }[c.source] || c.source) : ""))));
     return row;
   }
 
@@ -224,6 +285,6 @@ async function book(body) {
     });
   }
 
-  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, h("div", { style: { height: "10px" } }), list, more);
+  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, h("div", { style: { height: "10px" } }), playBtn, list, more);
   await reload();
 }

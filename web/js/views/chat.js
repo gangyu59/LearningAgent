@@ -1,5 +1,5 @@
 /* 日语对话：选场景 → 语音/打字聊天 → 提示、纠错、点词解析 → 结束后 AI 复盘并把生词加入生词本。对话记录存服务端。 */
-import { h, iconBtn, toast, sheet, confirmBox, spinner } from "../ui.js";
+import { h, iconBtn, toast, sheet, confirmBox, promptBox, spinner, sentences } from "../ui.js";
 import { api, errBox, LS } from "../api.js";
 import { settings, wordbook, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
@@ -10,14 +10,20 @@ const SCENES = [["🍜", "餐厅"], ["✈️", "机场"], ["🛍️", "购物"],
 
 export async function mount(root) {
   root.style.overflow = "hidden";
-  const S = { id: 0, scenario: "餐厅", messages: [], hint: null, busy: false, rec: null, speaker: null, abort: null, started: false, stt: true, dead: false, auto: false, replay: null, annotating: false, roma: LS.get("chat_romaji", "0") === "1", defaultVoice: FEMALE, viewing: null, text: false };
+  const S = { id: 0, scenario: "餐厅", messages: [], hint: null, busy: false, rec: null, speaker: null, abort: null, started: false, stt: true, dead: false, auto: false, replay: null, annotating: false, roma: LS.get("chat_romaji", "0") === "1", defaultVoice: FEMALE, viewing: null, text: false, name: "", startedAt: 0 };
   const wrap = h("div.chat-wrap");
   root.append(wrap);
 
   /* ───── 骨架 ───── */
-  const title = h("b", {}, "日语对话");
+  const title = h("b.chat-title", { onclick: () => { if (S.id) renameSession(S.id, S.name); } }, "日语对话");
+  function drawTitle() {
+    const named = S.started || S.viewing;
+    title.textContent = !named ? "日语对话" : S.name || (S.viewing ? `${S.scenario} · ${new Date(S.startedAt * 1000).toLocaleDateString("zh-CN")}` : S.scenario);
+    if (named) title.append(h("span.faint", { html: " " + icon("edit") }));
+    title.title = named ? "点击设置小标题" : "";
+  }
   const endBtn = h("button.btn.sm.ghost", { title: "结束本次对话，让 AI 复盘", onclick: () => endSession() }, h("span", { html: icon("review") }), "结束复盘"); endBtn.hidden = true;
-  const historyBtn = iconBtn("history", "本场景的历史对话", () => showHistorySheet()); historyBtn.hidden = true;
+  const historyBtn = h("button.btn.sm.ghost", { title: "本场景的历史对话", onclick: () => showHistorySheet() }, h("span", { html: icon("history") }), "历史");
   const levelSel = h("select.level-sel", { title: "对话难度", "aria-label": "对话难度" }, ...LEVELS.map(l => h("option", { value: l }, { N5: "N5 入门", N4: "N4 初级", N3: "N3 中级", N2: "N2 中高级", N1: "N1 高级" }[l])));
   levelSel.value = settings.level();
   levelSel.addEventListener("change", () => { settings.set("level", levelSel.value); if (S.started) toast(`下一句回复起使用 ${levelSel.value} 难度`); });
@@ -38,7 +44,7 @@ export async function mount(root) {
   const micBtn = iconBtn("mic", "切换到语音", () => showText(false));
   const textRow = h("div.row", { hidden: true }, micBtn, input, sendBtn);
   const reviewBtn = h("button.btn.sm.primary", { onclick: () => reviewHistory() }, "查看复盘");
-  const viewRow = h("div.row", { hidden: true }, h("button.btn.sm.ghost", { onclick: () => leaveHistory() }, "‹ 返回"), reviewBtn, h("span.grow"), h("button.btn.sm.danger", { onclick: () => deleteHistory() }, "删除"));
+  const viewRow = h("div.row", { hidden: true }, h("button.btn.sm.ghost", { onclick: () => leaveHistory() }, "‹ 返回"), reviewBtn, h("button.btn.sm.ghost", { onclick: () => renameSession(S.id, S.name) }, "✎ 标题"), h("span.grow"), h("button.btn.sm.danger", { onclick: () => deleteHistory() }, "删除"));
   const bottom = h("div.chat-bottom", { hidden: true }, viewRow, voiceRow, textRow, tools);
   const banner = h("div.err", { hidden: true, style: { margin: "8px 14px 0", borderRadius: "10px" } });
   wrap.append(h("div.chat-top", {}, levelSel, title, historyBtn, endBtn), banner, msgs, bottom);
@@ -127,12 +133,13 @@ export async function mount(root) {
   function showWelcome() {
     setAuto(false); stopReplay();
     S.started = false; S.messages = []; S.hint = null; S.id = 0;
-    setMode("welcome"); msgs.textContent = ""; msgs.scrollTop = 0; title.textContent = "日语对话";
+    setMode("welcome"); S.name = ""; msgs.textContent = ""; msgs.scrollTop = 0; drawTitle();
     const custom = h("input", { type: "text", maxLength: 30, placeholder: "或者自己写场景：订酒店、面试、租房…" });
     const grid = h("div.scene-grid");
     const history = h("div");
     let counts = new Map(), asked = 0;
     const chosen = () => (custom.value.trim() || S.scenario).slice(0, 30);
+    S.chosen = chosen;
     const draw = () => {
       grid.textContent = "";
       const own = [...counts.keys()].filter(n => !SCENES.some(s => s[1] === n)).map(n => ["📝", n]);   // 自己写过的场景
@@ -145,7 +152,7 @@ export async function mount(root) {
         const items = await fetchHistory(name);
         if (t !== asked || !history.isConnected) return;
         history.textContent = "";
-        if (items.length) history.append(h("h2.sec", {}, `「${name}」的历史对话（${items.length}）`), historyList(items, id => openHistory(id)));
+        if (items.length) history.append(h("h2.sec", {}, `「${name}」的历史对话（${items.length}）`), historyBrowser(items, id => openHistory(id)));
       } catch (e) { if (t === asked) history.textContent = "历史对话加载失败：" + e.message; }
     };
     let typing = 0;
@@ -167,22 +174,53 @@ export async function mount(root) {
     if (!view) S.viewing = null;
     bottom.hidden = mode === "welcome"; viewRow.hidden = !view;
     voiceRow.hidden = view || S.text; textRow.hidden = view || !S.text;
-    autoBtn.hidden = view; endBtn.hidden = !live; historyBtn.hidden = !live; levelSel.hidden = view;
+    autoBtn.hidden = view; endBtn.hidden = !live; historyBtn.hidden = view; levelSel.hidden = view;
   }
   const fetchHistory = async name => (await api.get(`api/chat/sessions?limit=500&scenario=${encodeURIComponent(name)}`)).items;
-  const when = ts => new Date(ts * 1000).toLocaleString("zh-CN", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  const historyList = (items, open) => h("div.list", {}, ...items.map(it => h("button.card.tap.history-item", { onclick: () => open(it.id) },
-    h("div.row", {}, h("b.grow", {}, when(it.started)), h("span.badge", {}, it.level), it.has_review ? h("span.badge.ok", {}, "已复盘") : null, h("span.faint.small", {}, `${it.count} 句`)),
-    h("div.muted.small", {}, it.preview))));
+  const dayOf = ts => new Date(ts * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+  const timeOf = ts => new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  // 弹出输入框改小标题；返回新标题，取消或失败返回 null
+  async function renameSession(id, old) {
+    const v = await promptBox("给这次对话起个小标题（留空则清除）", { value: old || "", placeholder: "例如：点餐时问过敏" });
+    if (v === null) return null;
+    try {
+      const { title: name } = await api.patch(`api/chat/sessions/${id}`, { title: v.trim().slice(0, 40) });
+      if (S.id === id) { S.name = name; drawTitle(); }
+      return name;
+    } catch (e) { toast(e.message); return null; }
+  }
+  // 按天选择；输入关键字时跨所有日期搜标题和第一句话
+  function historyBrowser(items, open) {
+    const days = new Map();
+    items = [...items].sort((a, b) => b.started - a.started);   // 最近的日期排前面
+    items.forEach(it => { const d = dayOf(it.started); if (!days.has(d)) days.set(d, []); days.get(d).push(it); });
+    const daySel = h("select", { "aria-label": "选择日期" }, ...[...days].map(([d, l]) => h("option", { value: d }, `${d} · ${l.length} 条`)));
+    const find = h("input", { type: "search", placeholder: "搜标题…", "aria-label": "搜索历史对话" });
+    const list = h("div.list");
+    const draw = () => {
+      const q = find.value.trim().toLowerCase();
+      daySel.disabled = !!q;
+      const shown = q ? items.filter(it => `${it.title || ""} ${it.preview}`.toLowerCase().includes(q)) : days.get(daySel.value) || [];
+      list.textContent = "";
+      if (!shown.length) list.append(h("p.muted.small", {}, "没有找到匹配的对话。"));
+      shown.forEach(it => list.append(h("div.history-row", {},
+        h("button.card.tap.history-item", { onclick: () => open(it.id) },
+          h("div.history-name" + (it.title ? "" : ".untitled"), {}, it.title || it.preview),
+          h("div.row.wrap.small", {}, h("span.faint", {}, (q ? dayOf(it.started) + " " : "") + timeOf(it.started)), h("span.badge", {}, it.level), it.has_review ? h("span.badge.ok", {}, "已复盘") : null, h("span.faint", {}, `${it.count} 句`))),
+        iconBtn("edit", "设置小标题", async () => { const name = await renameSession(it.id, it.title); if (name !== null) { it.title = name; draw(); } }))));
+    };
+    daySel.addEventListener("change", draw); find.addEventListener("input", draw); draw();
+    return h("div.stack", {}, h("div.history-filter", {}, daySel, find), list);
+  }
   function showHistorySheet() {
-    const name = S.scenario;
+    const name = S.started ? S.scenario : S.chosen?.() || S.scenario;
     sheet(`「${name}」的历史对话`, (body, close) => {
       const load = async () => {
         body.textContent = ""; body.append(spinner("加载中…"));
         try {
           const items = (await fetchHistory(name)).filter(it => it.id !== S.id);
           body.textContent = "";
-          body.append(items.length ? historyList(items, id => { close(); openHistory(id); }) : h("p.muted", {}, "这个场景还没有其他历史对话。"));
+          body.append(items.length ? historyBrowser(items, id => { close(); openHistory(id); }) : h("p.muted", {}, "这个场景还没有其他历史对话。"));
         } catch (e) { body.textContent = ""; body.append(errBox(e, load)); }
       };
       load();
@@ -198,7 +236,7 @@ export async function mount(root) {
     if (S.dead) return;
     setMode("view"); S.viewing = { back, review: d.review, level: d.level };
     Object.assign(S, { id: d.id, scenario: d.scenario, messages: d.messages, hint: d.hint, started: false });
-    title.textContent = `${d.scenario} · ${new Date(d.started * 1000).toLocaleDateString("zh-CN")}`;
+    S.name = d.title || ""; S.startedAt = d.started; drawTitle();
     reviewBtn.textContent = d.review ? "查看复盘" : "生成复盘";
     drawAll(); msgs.scrollTop = 0; requestAnimationFrame(() => { msgs.scrollTop = 0; }); annotate();
   }
@@ -217,13 +255,13 @@ export async function mount(root) {
     if (S.viewing && S.id === id) leaveHistory();
   }
   function reviewHistory() {
-    const v = S.viewing, id = S.id, scenario = S.scenario, messages = S.messages.slice(-80);
+    const v = S.viewing, id = S.id, scenario = S.scenario, messages = S.messages;
     sheet("对话复盘", body => {
       const out = h("div"); body.append(out);
       const run = async () => {
-        if (v.review) { fillReview(out, v.review); return; }
+        if (v.review) { fillReview(out, v.review, messages); return; }
         out.textContent = ""; out.append(spinner("AI 教练正在复盘…"));
-        try { v.review = await api.post("api/ai/chat-review", { session_id: id, scenario, level: v.level, messages }); reviewBtn.textContent = "查看复盘"; fillReview(out, v.review); }
+        try { v.review = await api.post("api/ai/chat-review", { session_id: id, scenario, level: v.level, messages: messages.slice(-80) }); reviewBtn.textContent = "查看复盘"; fillReview(out, v.review, messages); }
         catch (e) { out.textContent = ""; out.append(errBox(e, run)); }
       };
       run();
@@ -232,7 +270,7 @@ export async function mount(root) {
   function resume(d) {
     setMode("live");
     Object.assign(S, { id: d.id, scenario: d.scenario, messages: d.messages, hint: d.hint, started: true });
-    title.textContent = S.scenario; drawAll(); annotate();
+    S.name = d.title || ""; drawTitle(); drawAll(); annotate();
     if (S.messages.at(-1)?.role === "user") addRetry("上次的回复没收到");
   }
 
@@ -240,7 +278,7 @@ export async function mount(root) {
     unlock();
     S.scenario = scenario; S.started = true; S.messages = []; S.hint = null;
     try { S.id = (await api.post("api/chat/sessions", { scenario, level: settings.level() })).id; } catch (e) { toast(e.message); S.started = false; return; }
-    msgs.textContent = ""; setMode("live"); title.textContent = scenario;
+    msgs.textContent = ""; S.name = ""; setMode("live"); drawTitle();
     askAI();
   }
 
@@ -393,7 +431,17 @@ export async function mount(root) {
       run();
     }, { onClose: () => { if (!S.dead) showWelcome(); } });
   }
-  function fillReview(out, d) {
+  // 在这场对话里找生词第一次出现的那句话；活用变形的词退一步用词干匹配
+  function exampleOf(w, messages) {
+    const lines = messages.flatMap(m => sentences(m.content).map(s => ({ s, m })));
+    const keys = [w.w, w.r, w.w?.length > 1 ? w.w.slice(0, -1) : ""].filter(Boolean);
+    for (const k of keys) {
+      const hit = lines.find(x => x.s.includes(k));
+      if (hit) return { example_ja: hit.s.slice(0, 300), example_zh: sentences(hit.m.content).length === 1 ? (hit.m.zh || "").slice(0, 300) : "" };
+    }
+    return {};
+  }
+  function fillReview(out, d, messages = S.messages) {
     out.textContent = "";
     out.append(h("div.note-box", {}, d.summary || ""));
     if (d.good?.length) out.append(h("h2.sec", {}, "做得好"), ...d.good.map(g => h("div", {}, "✅ " + g)));
@@ -402,7 +450,7 @@ export async function mount(root) {
     if (d.words?.length) {
       const addAll = h("button.btn.sm.primary", { onclick: async () => {
         addAll.disabled = true;
-        try { const r = await api.post("api/cards/bulk", { cards: d.words.map(w => ({ word: w.w, kana: w.r && w.r !== w.w ? w.r : "", meaning: w.m || "", source: "chat" })) }); await wordbook.load(true); toast(`已加入 ${r.added} 个词`); addAll.textContent = "已加入"; }
+        try { const r = await api.post("api/cards/bulk", { cards: d.words.map(w => ({ word: w.w, kana: w.r && w.r !== w.w ? w.r : "", meaning: w.m || "", source: "chat", ...exampleOf(w, messages) })) }); await wordbook.load(true); toast(`已加入 ${r.added} 个词`); addAll.textContent = "已加入"; }
         catch (e) { toast(e.message); addAll.disabled = false; }
       } }, "全部加入生词本");
       out.append(h("div.row", {}, h("h2.sec.grow", {}, "值得记的词"), addAll), ...d.words.map(w => h("div.row", { style: { padding: "4px 0" } }, h("b", {}, w.w), h("span.muted", {}, w.r && w.r !== w.w ? w.r : ""), h("span.grow", { style: { textAlign: "right" } }, w.m))));

@@ -330,6 +330,20 @@ def save_session(sid: int, body: SessionSave):
     return {"ok": True}
 
 
+class SessionTitle(BaseModel):
+    title: str = Field("", max_length=40)
+
+
+@router.patch("/chat/sessions/{sid}")
+def rename_session(sid: int, body: SessionTitle):
+    """设置或清空小标题；不改 updated。"""
+    title = body.title.strip()
+    with db.conn() as c:
+        if not c.execute("UPDATE chat_sessions SET title=? WHERE id=?", (title, sid)).rowcount:
+            raise HTTPException(404, "没有这次对话")
+    return {"ok": True, "title": title}
+
+
 @router.post("/chat/sessions/{sid}/end")
 def end_session(sid: int):
     """用户点了「结束」就算结束，不依赖复盘是否生成成功。"""
@@ -353,7 +367,7 @@ def list_sessions(limit: int = 20, scenario: str = ""):
         where.append("scenario=?")
         args.append(scenario)
     with db.conn() as c:
-        items = db.rows(c.execute("SELECT id,scenario,level,started,updated,seconds,messages,review FROM chat_sessions "
+        items = db.rows(c.execute("SELECT id,scenario,title,level,started,updated,seconds,messages,review FROM chat_sessions "
                                   f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", (*args, max(1, min(limit, 500)))))
     for it in items:
         msgs = json.loads(it.pop("messages") or "[]")
