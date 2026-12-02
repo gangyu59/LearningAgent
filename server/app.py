@@ -16,6 +16,8 @@ from . import claude_cli, db, llm, prompts, voice
 from .routes_ai import router as ai_router
 from .routes_data import router as data_router
 from .routes_ext import router as ext_router
+from .routes_sync import router as sync_router
+from .routes_vocab import router as vocab_router
 
 ROOT = Path(__file__).resolve().parent.parent
 ACCESS_CODE = os.environ.get("JC_ACCESS_CODE", "")  # 设了就要求 /api/* 带口令（ngrok 暴露公网时务必设置）
@@ -142,6 +144,8 @@ async def chat(body: ChatIn):
 app.include_router(data_router)
 app.include_router(ai_router)
 app.include_router(ext_router)
+app.include_router(sync_router)
+app.include_router(vocab_router)
 
 # 其余一律当静态页面（单页应用）
 app.mount("/", StaticFiles(directory=str(WEB), html=True), name="static")

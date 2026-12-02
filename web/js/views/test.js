@@ -8,24 +8,29 @@ import { showAnalyze } from "../analyze.js";
 const MODES = [["mixed", "综合"], ["vocab", "词汇"], ["grammar", "语法"], ["reading", "阅读"], ["review", "弱点强化"]];
 const MODE_NAME = { mixed: "综合", vocab: "词汇", grammar: "语法", reading: "阅读", listening: "听力理解", review: "弱点强化", mistakes: "错题重做" };
 const cfg = { level: null, mode: "mixed", n: 8 };
+const HOME = "#/learn/test";
 
-export async function mount(root, parts) {
+/** 「日语学习」里的测验 tab。tabs() 返回学习页顶部的分段控件。 */
+export async function mount(root, parts, tabs) {
   const page = h("div.page"); root.append(page);
-  let dead = false, onKey = null;
+  let dead = false, onKey = null, round = 0;   // round：回到设置页或重新出题后，丢弃旧请求的结果
   const kd = e => onKey?.(e);
   document.addEventListener("keydown", kd);
+  // 出题过程中地址没变，点「返回」不会触发路由，这里自己回设置页
+  page.addEventListener("click", e => { if (e.target.closest(`a[href="${HOME}"]`) && location.hash === HOME) { e.preventDefault(); setup(); } });
 
   if (parts[0] === "run") {
     const p = pending.quiz; pending.quiz = null;
-    if (!p) { location.replace("#/test"); return; }
-    run({ level: settings.level(), mode: p.mode, n: 6, context: p.context, title: p.title });
+    if (!p) { location.replace(HOME); return; }
+    run({ level: settings.level(), mode: p.mode, n: 6, context: p.context, title: p.title, from: p.from });
   } else setup();
 
   /* ───── 设置页 ───── */
   async function setup() {
+    const t = ++round; onKey = null;
     cfg.level ||= settings.level();
     page.textContent = "";
-    page.append(header("测验", { sub: "AI 出题 · 错题自动收集" }));
+    page.append(header("日语学习", { sub: "AI 出题 · 错题自动收集" }), tabs(), h("div", { style: { height: "14px" } }));
     const stats = h("div"), form = h("div.card.stack");
     page.append(stats, form);
     const draw = () => {
@@ -40,7 +45,7 @@ export async function mount(root, parts) {
     draw();
     try {
       const [s, hist, mk] = await Promise.all([api.get("api/stats"), api.get("api/quiz/history?limit=5"), api.get("api/quiz/mistakes?limit=1")]);
-      if (dead) return;
+      if (dead || t !== round) return;
       if (s.mistakes_open) stats.append(h("div.card.row", { style: { marginBottom: "12px" } }, h("div.grow", {}, h("b", {}, `错题本 ${s.mistakes_open} 题`), h("div.small.muted", {}, "不用等 AI，直接重做；答对后移出错题本")),
         h("button.btn.primary", { onclick: () => run({ level: "", mode: "mistakes", n: 10 }) }, "重做")));
       if (hist.items.length) page.append(h("h2.sec", {}, "最近成绩"), h("div.list", {}, ...hist.items.map(q => h("div.card.flat.row", {},
@@ -51,19 +56,20 @@ export async function mount(root, parts) {
 
   /* ───── 出题与作答 ───── */
   async function run(c) {
+    const t = ++round; onKey = null;
     page.textContent = "";
-    const back = c.context ? undefined : "#/test";
-    page.append(header(c.title ? "测验 · " + c.title : "测验", { back: back || "#/learn" }), spinner(c.mode === "mistakes" ? "取出错题…" : `AI 正在出 ${c.n} 道题，约 10–20 秒…`));
+    page.append(header(c.title ? "测验 · " + c.title : "测验", { back: c.from || HOME }), spinner(c.mode === "mistakes" ? "取出错题…" : `AI 正在出 ${c.n} 道题，约 10–20 秒…`));
     let qs;
     try {
       if (c.mode === "mistakes") {
         const r = await api.get(`api/quiz/mistakes?limit=${c.n}`);
         qs = r.items.map(m => ({ ...m.question, mistake_id: m.id }));
-        if (!qs.length) { page.textContent = ""; page.append(header("测验", { back: "#/test" }), empty("🎉", "错题本是空的")); return; }
+        if (dead || t !== round) return;
+        if (!qs.length) { page.textContent = ""; page.append(header("测验", { back: HOME }), empty("🎉", "错题本是空的")); return; }
         c.level ||= r.items[0].level;
       } else qs = (await api.post("api/ai/quiz", { level: c.level, mode: c.mode, n: c.n, context: c.context || "", topic: "" })).questions;
-    } catch (e) { if (dead) return; page.textContent = ""; page.append(header("测验", { back: "#/test" }), errBox(e, () => run(c))); return; }
-    if (dead) return;
+    } catch (e) { if (dead || t !== round) return; page.textContent = ""; page.append(header("测验", { back: HOME }), errBox(e, () => run(c))); return; }
+    if (dead || t !== round) return;
     const res = [];
     question(c, qs, 0, res);
   }
@@ -72,7 +78,7 @@ export async function mount(root, parts) {
     const q = qs[i];
     let picked = -1;
     page.textContent = "";
-    page.append(header(c.title ? "测验 · " + c.title : "测验", { back: "#/test", sub: `第 ${i + 1} / ${qs.length} 题` }),
+    page.append(header(c.title ? "测验 · " + c.title : "测验", { back: HOME, sub: `第 ${i + 1} / ${qs.length} 题` }),
       h("div.bar", { style: { marginBottom: "16px" } }, h("i", { style: { width: (i / qs.length * 100) + "%" } })));
     const opts = h("div.stack");
     const box = h("div.card.stack", {}, h("div.row", { style: { alignItems: "flex-start" } }, h("div.q-text.grow.ja", {}, q.q), iconBtn("search", "解析题干", () => showAnalyze(q.q.split("\n").slice(0, 3).join("\n").slice(0, 280)))), opts);
@@ -104,11 +110,11 @@ export async function mount(root, parts) {
     onKey = null;
     const right = res.filter(r => r.correct).length, pct = Math.round(right / res.length * 100);
     page.textContent = "";
-    page.append(header("测验结果", { back: "#/test" }),
+    page.append(header("测验结果", { back: HOME }),
       h("div.card.stack", { style: { textAlign: "center", padding: "22px 16px" } },
         h("div.ring", { style: { "--p": pct } }, h("b", {}, pct + "%")),
         h("h2", {}, `${right} / ${res.length} 题正确`), h("div.muted", {}, pct >= 80 ? "很棒，继续保持 🎉" : pct >= 50 ? "不错，错的题已经进了错题本" : "别灰心，错题我帮你记着了，过会儿再来一组"),
-        h("div.row", { style: { justifyContent: "center" } }, h("button.btn.primary", { onclick: () => run({ ...c }) }, ico("refresh"), " 再来一组"), h("a.btn", { href: "#/test" }, "返回"))));
+        h("div.row", { style: { justifyContent: "center" } }, h("button.btn.primary", { onclick: () => run({ ...c }) }, ico("refresh"), " 再来一组"), h("a.btn", { href: HOME }, "返回"))));
     const wrong = res.filter(r => !r.correct);
     if (wrong.length) page.append(h("h2.sec", {}, "本次错题"), ...wrong.map(r => h("div.card.flat", { style: { marginBottom: "10px" } },
       h("div.ja", { style: { fontWeight: 600, whiteSpace: "pre-wrap" } }, r.q.q),

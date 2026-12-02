@@ -5,10 +5,10 @@ import { api } from "./api.js";
 import { settings } from "./store.js";
 import { stopAll } from "./audio.js";
 
-const TABS = [["home", "首页", "home"], ["learn", "学习", "book"], ["chat", "对话", "chat"], ["words", "单词", "cards"], ["test", "测验", "test"]];
+const TABS = [["home", "首页", "home"], ["chat", "对话", "chat"], ["learn", "学习", "book"], ["translate", "翻译", "translate"], ["words", "字典", "search"]];
 const VIEWS = {
   home: () => import("./views/home.js"), learn: () => import("./views/learn.js"), chat: () => import("./views/chat.js"),
-  words: () => import("./views/words.js"), test: () => import("./views/test.js"), review: () => import("./views/review.js"),
+  translate: () => import("./views/translate.js"), words: () => import("./views/words.js"), review: () => import("./views/review.js"),
   settings: () => import("./views/settings.js"),
 };
 const NAV_OF = { review: "words", settings: "home" };
@@ -22,6 +22,8 @@ async function route() {
   const t = ++token;
   const [path, qs] = (location.hash.slice(2) || "home").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === "test") { location.replace("#/learn/" + parts.join("/")); return; }   // 测验已并入「学习」，兼容旧链接
+  if (parts[0] === "words" && parts[1] === "translate") { location.replace("#/translate"); return; }
   const name = VIEWS[parts[0]] ? parts[0] : "home";
   try { cleanup?.(); } catch (e) { console.error(e); }
   cleanup = null; stopAll();

@@ -104,7 +104,13 @@ export function header(title, { sub, back, actions } = {}) {
     ...(actions || []));
 }
 export const fmtDate = ts => { const d = new Date(ts * 1000); return `${d.getMonth() + 1}月${d.getDate()}日`; };
-export const copyText = async t => { try { await navigator.clipboard.writeText(t); toast("已复制"); } catch { toast("复制失败"); } };
+export const copyText = async t => {
+  try { await navigator.clipboard.writeText(t); return toast("已复制"); } catch { /* 局域网 http 访问时没有这个接口 */ }
+  const ta = h("textarea", { value: t, readOnly: true, style: { position: "fixed", opacity: "0" } });
+  document.body.append(ta); ta.select(); ta.setSelectionRange(0, t.length);   // 后一句是给 iOS 的
+  const ok = document.execCommand("copy");
+  ta.remove(); toast(ok ? "已复制" : "复制失败");
+};
 /** 按句末标点把一段话切成句子（引号收尾归前一句） */
 export const sentences = t => ((t || "").match(/[^。！？!?\n]+[。！？!?]*[」』”）)]*/g) || []).map(x => x.trim()).filter(Boolean);
 export const jaOnly = t => (t || "").replace(/[（(][^）)]*[）)]/g, "").trim(); // 朗读时去掉括号里的读音/说明

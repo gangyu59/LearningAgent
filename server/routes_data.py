@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, sync
 
 router = APIRouter(prefix="/api")
 MASTERED_DAYS = 21
@@ -57,7 +57,7 @@ def stats():
         c.execute("INSERT OR IGNORE INTO activity(day) VALUES(?)", (db.today(),))
         today = dict(c.execute("SELECT * FROM activity WHERE day=?", (db.today(),)).fetchone())
         quiz = [dict(r) for r in c.execute("SELECT ts,level,mode,total,correct FROM quizzes ORDER BY id DESC LIMIT 5")]
-        last_chat = c.execute("SELECT id,scenario,updated,review FROM chat_sessions ORDER BY id DESC LIMIT 1").fetchone()
+        last_chat = c.execute("SELECT id,scenario,updated,review FROM chat_sessions ORDER BY started DESC, id DESC LIMIT 1").fetchone()
         prog = {r["kind"]: r["n"] for r in c.execute("SELECT kind,COUNT(*) n FROM progress WHERE status='done' GROUP BY kind")}
         return {
             "due": q("SELECT COUNT(*) FROM cards WHERE due<=? AND suspended=0", t),
@@ -162,17 +162,22 @@ def edit_card(cid: int, body: CardIn):
     d = body.model_dump()
     d.pop("source")
     with db.conn() as c:
-        _card(c, cid)
+        old = _card(c, cid)["word"]
         try:
             c.execute("UPDATE cards SET " + ",".join(f"{k}=?" for k in d) + " WHERE id=?", (*d.values(), cid))
         except Exception:  # noqa: BLE001  词与别的卡重复
             raise HTTPException(409, "已经有同名的词了")
+        if d["word"] != old:
+            db.tombstone(c, "card", old)     # 改名后旧词不该被同步带回来
         return _card(c, cid)
 
 
 @router.delete("/cards/{cid}")
 def del_card(cid: int):
     with db.conn() as c:
+        r = c.execute("SELECT word FROM cards WHERE id=?", (cid,)).fetchone()
+        if r:
+            db.tombstone(c, "card", r["word"])
         c.execute("DELETE FROM reviews WHERE card_id=?", (cid,))
         c.execute("DELETE FROM cards WHERE id=?", (cid,))
     return {"ok": True}
@@ -339,7 +344,7 @@ def rename_session(sid: int, body: SessionTitle):
     """设置或清空小标题；不改 updated。"""
     title = body.title.strip()
     with db.conn() as c:
-        if not c.execute("UPDATE chat_sessions SET title=? WHERE id=?", (title, sid)).rowcount:
+        if not c.execute("UPDATE chat_sessions SET title=?,title_updated=? WHERE id=?", (title, db.now(), sid)).rowcount:
             raise HTTPException(404, "没有这次对话")
     return {"ok": True, "title": title}
 
@@ -355,7 +360,7 @@ def end_session(sid: int):
 @router.get("/chat/sessions/latest")
 def latest_session():
     with db.conn() as c:
-        r = c.execute("SELECT * FROM chat_sessions ORDER BY id DESC LIMIT 1").fetchone()
+        r = c.execute("SELECT * FROM chat_sessions ORDER BY started DESC, id DESC LIMIT 1").fetchone()
     return {"session": _session(r) if r else None}
 
 
@@ -368,7 +373,7 @@ def list_sessions(limit: int = 20, scenario: str = ""):
         args.append(scenario)
     with db.conn() as c:
         items = db.rows(c.execute("SELECT id,scenario,title,level,started,updated,seconds,messages,review FROM chat_sessions "
-                                  f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", (*args, max(1, min(limit, 500)))))
+                                  f"WHERE {' AND '.join(where)} ORDER BY started DESC, id DESC LIMIT ?", (*args, max(1, min(limit, 500)))))
     for it in items:
         msgs = json.loads(it.pop("messages") or "[]")
         it["turns"] = sum(1 for m in msgs if m.get("role") == "user")
@@ -383,7 +388,7 @@ def chat_scenes():
     """每个场景有多少条历史对话，最近练过的排前面。"""
     with db.conn() as c:
         return {"items": db.rows(c.execute("SELECT scenario,COUNT(*) n FROM chat_sessions WHERE messages LIKE ? "
-                                           "GROUP BY scenario ORDER BY MAX(id) DESC", (HAS_USER_TURN,)))}
+                                           "GROUP BY scenario ORDER BY MAX(started) DESC", (HAS_USER_TURN,)))}
 
 
 @router.get("/chat/sessions/{sid}")
@@ -398,5 +403,8 @@ def get_session(sid: int):
 @router.delete("/chat/sessions/{sid}")
 def del_session(sid: int):
     with db.conn() as c:
+        r = c.execute("SELECT scenario,started FROM chat_sessions WHERE id=?", (sid,)).fetchone()
+        if r:
+            db.tombstone(c, "chat", sync.chat_key(r))
         c.execute("DELETE FROM chat_sessions WHERE id=?", (sid,))
     return {"ok": True}

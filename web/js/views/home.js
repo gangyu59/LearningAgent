@@ -1,7 +1,7 @@
-/* 首页：今日复习、学习目标、快捷入口、下一课、近两周活动。 */
+/* 首页：今日复习、学习目标、快捷入口、近两周活动。 */
 import { h, spinner } from "../ui.js";
 import { api, errBox } from "../api.js";
-import { settings, content, groupOf } from "../store.js";
+import { settings } from "../store.js";
 import { icon } from "../icons.js";
 
 const WEEK = ["日", "月", "火", "水", "木", "金", "土"];
@@ -44,21 +44,11 @@ export async function mount(root) {
   /* 入口 */
   const lc = s.last_chat;
   const tile = (ic, title, sub, href) => h("a.card.tile", { href }, h("div.ti", { html: icon(ic) }), h("b", {}, title), h("span", {}, sub));
-  page.append(h("h2.sec", {}, "练习"), h("div.tiles", {},
+  page.append(h("div.tiles", { style: { marginTop: "12px" } },
     tile("chat", "日语对话", lc && !lc.review ? `继续「${lc.scenario}」` : "和さくら聊天，可语音", "#/chat"),
-    tile("test", "AI 测验", s.mistakes_open ? `错题本 ${s.mistakes_open} 题待攻克` : "按水平出题，自动记错题", "#/test"),
-    tile("search", "查词典", "605 词 + AI 查询任意词", "#/words/dict"),
-    tile("translate", "翻译助手", "译文 + 语法 + 生词", "#/words/translate")));
-
-  /* 下一课 */
-  try {
-    const g = groupOf(settings.level());
-    const [lessons, prog] = await Promise.all([content(`lessons/${g}.json`), api.get("api/progress")]);
-    const doneMap = prog.lessons || {};
-    const next = lessons.find(l => doneMap[`${g}:${l.id}`] !== "done");
-    if (next) page.append(h("h2.sec", {}, "继续学习"), h("a.card.item", { href: `#/learn/lessons/${g}/${next.id}` },
-      h("div.no", {}, next.id), h("div.grow", {}, h("div.t", {}, next.title), h("div.d", {}, next.objective)), h("span.faint", { html: icon("right") })));
-  } catch { /* 内容加载失败不影响首页 */ }
+    tile("book", "日语学习", s.mistakes_open ? `错题本 ${s.mistakes_open} 题待攻克` : "课程·语法·听力·写作·测验", "#/learn"),
+    tile("translate", "翻译助手", "译文 + 语法 + 生词", "#/translate"),
+    tile("search", "查词典", "605 词 + AI 查询任意词", "#/words/dict")));
 
   /* 近两周 */
   const max = Math.max(1, ...s.week.map(x => x.n));

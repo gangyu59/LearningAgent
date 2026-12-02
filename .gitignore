@@ -6,3 +6,4 @@ data/
 .env
 deploy/deploy.conf
 *.log
+vendor/

@@ -24,6 +24,15 @@ deploy/deploy.sh             # rsync 推代码；后端有变动就结束旧进�
 ```
 推送不会覆盖 Mac mini 上的 `.env` 和 `data/`（学习数据库在这里）。
 
+### 同步学习数据（本机 ⇄ Mac mini）
+日常使用：电脑上打开应用 → 首页右上角设置 → 「一键同步」（依次执行下面两条命令）。
+
+```
+deploy/deploy.sh        # 代码有改动时先推
+deploy/sync-data.sh     # 双向合并对话记录、生词、复习进度；两边先各自备份到 data/backups/
+```
+同一场对话两边都起过标题时，以后设置的为准；删除也会同步。设置项各机器保留自己的。
+
 首次部署（只需一次）：
 1. 本机 `cp deploy/deploy.conf.example deploy/deploy.conf`，填 `MINI_HOST` / `MINI_DIR`。
 2. Mac mini 项目目录建 `.env`：

@@ -5,6 +5,7 @@ import { settings, wordbook, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
 import { Speaker, sentenceSplitter, startRecording, unlock, stopAll, bindSpeak, onFallback, prefetch, say, MALE, FEMALE } from "../audio.js";
 import { showAnalyze } from "../analyze.js";
+import { showVocab } from "../vocab.js";
 
 const SCENES = [["🍜", "餐厅"], ["✈️", "机场"], ["🛍️", "购物"], ["🗺️", "问路"], ["🚕", "打车"], ["🏥", "看病"], ["🎫", "买票"], ["🏨", "酒店"], ["💼", "面试"], ["📱", "打电话"], ["🏫", "学校"], ["🏯", "京都旅行"]];
 
@@ -32,7 +33,8 @@ export async function mount(root) {
   const toggle = (label, on, change) => { const c = h("input", { type: "checkbox" }); c.checked = on; c.addEventListener("change", () => change(c.checked)); return h("label.check.mini", {}, c, label); };
   const zhToggle = toggle("翻译", settings.bool("open_zh"), on => { settings.set("open_zh", on ? "1" : "0"); refreshAll(); annotate(); });
   const romaToggle = toggle("罗马音", S.roma, on => { S.roma = on; LS.set("chat_romaji", on ? "1" : "0"); refreshAll(); annotate(); });
-  const tools = h("div.chat-tools", {}, autoBtn, playBtn, zhToggle, romaToggle);
+  const vocabBtn = h("button.btn.sm", { title: "列出对话里生词本还没有的词", onclick: () => { setAuto(false); stopSpeaking(); showVocab({ scenario: S.scenario, sessionId: S.id }); } }, "📝 挑生词");
+  const tools = h("div.chat-tools", {}, autoBtn, playBtn, vocabBtn, zhToggle, romaToggle);
   const msgs = h("div.msgs", { "aria-live": "polite" });
   const talkLabel = h("span", {}, "点击或长按说话");
   const talk = h("button.talk", {}, h("span.wave", {}, h("b"), h("b"), h("b"), h("b"), h("b")), talkLabel);
@@ -189,28 +191,43 @@ export async function mount(root) {
       return name;
     } catch (e) { toast(e.message); return null; }
   }
-  // 按天选择；输入关键字时跨所有日期搜标题和第一句话
+  // 起过标题的按标题挑；没标题的按日期挑。输入关键字时两类一起搜
   function historyBrowser(items, open) {
-    const days = new Map();
-    items = [...items].sort((a, b) => b.started - a.started);   // 最近的日期排前面
-    items.forEach(it => { const d = dayOf(it.started); if (!days.has(d)) days.set(d, []); days.get(d).push(it); });
-    const daySel = h("select", { "aria-label": "选择日期" }, ...[...days].map(([d, l]) => h("option", { value: d }, `${d} · ${l.length} 条`)));
-    const find = h("input", { type: "search", placeholder: "搜标题…", "aria-label": "搜索历史对话" });
-    const list = h("div.list");
+    items = [...items].sort((a, b) => b.started - a.started);
+    const find = h("input", { type: "search", placeholder: "搜标题或内容…", "aria-label": "搜索历史对话" });
+    const body = h("div.stack");
+    let day = "";
+    const row = (it, time) => h("div.history-row", {},
+      h("button.card.tap.history-item", { onclick: () => open(it.id) },
+        h("div.history-name" + (it.title ? "" : ".untitled"), {}, it.title || it.preview),
+        h("div.row.wrap.small", {}, h("span.faint", {}, time), h("span.badge", {}, it.level), it.has_review ? h("span.badge.ok", {}, "已复盘") : null, h("span.faint", {}, `${it.count} 句`))),
+      iconBtn("edit", "设置小标题", async () => { const name = await renameSession(it.id, it.title); if (name !== null) { it.title = name; draw(); } }));
     const draw = () => {
       const q = find.value.trim().toLowerCase();
-      daySel.disabled = !!q;
-      const shown = q ? items.filter(it => `${it.title || ""} ${it.preview}`.toLowerCase().includes(q)) : days.get(daySel.value) || [];
-      list.textContent = "";
-      if (!shown.length) list.append(h("p.muted.small", {}, "没有找到匹配的对话。"));
-      shown.forEach(it => list.append(h("div.history-row", {},
-        h("button.card.tap.history-item", { onclick: () => open(it.id) },
-          h("div.history-name" + (it.title ? "" : ".untitled"), {}, it.title || it.preview),
-          h("div.row.wrap.small", {}, h("span.faint", {}, (q ? dayOf(it.started) + " " : "") + timeOf(it.started)), h("span.badge", {}, it.level), it.has_review ? h("span.badge.ok", {}, "已复盘") : null, h("span.faint", {}, `${it.count} 句`))),
-        iconBtn("edit", "设置小标题", async () => { const name = await renameSession(it.id, it.title); if (name !== null) { it.title = name; draw(); } }))));
+      body.textContent = "";
+      if (q) {
+        const hit = items.filter(it => `${it.title || ""} ${it.preview}`.toLowerCase().includes(q));
+        body.append(hit.length ? h("div.list", {}, ...hit.map(it => row(it, `${dayOf(it.started)} ${timeOf(it.started)}`))) : h("p.muted.small", {}, "没有找到匹配的对话。"));
+        return;
+      }
+      const titled = items.filter(it => it.title).sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+      const rest = items.filter(it => !it.title);
+      if (titled.length) body.append(h("div.faint.small", {}, `按标题选（${titled.length}）`), h("div.list", {}, ...titled.map(it => row(it, `${dayOf(it.started)} ${timeOf(it.started)}`))));
+      if (!rest.length) return;
+      const days = new Map();
+      rest.forEach(it => { const d = dayOf(it.started); if (!days.has(d)) days.set(d, []); days.get(d).push(it); });
+      if (!days.has(day)) day = days.keys().next().value;
+      const daySel = h("select", { "aria-label": "选择日期" }, ...[...days].map(([d, l]) => h("option", { value: d }, `${d} · ${l.length} 条`)));
+      daySel.value = day;
+      const list = h("div.list");
+      const fill = () => { list.textContent = ""; list.append(...days.get(day).map(it => row(it, timeOf(it.started)))); };
+      daySel.addEventListener("change", () => { day = daySel.value; fill(); });
+      fill();
+      body.append(h("div.faint.small", {}, `未命名，按日期选（${rest.length}）`), daySel, list);
     };
-    daySel.addEventListener("change", draw); find.addEventListener("input", draw); draw();
-    return h("div.stack", {}, h("div.history-filter", {}, daySel, find), list);
+    find.addEventListener("input", draw); draw();
+    const scenario = items[0]?.scenario;
+    return h("div.stack", {}, scenario ? h("button.btn.block", { onclick: () => showVocab({ scenario }) }, "📝 挑生词（本场景全部对话）") : null, find, body);
   }
   function showHistorySheet() {
     const name = S.started ? S.scenario : S.chosen?.() || S.scenario;

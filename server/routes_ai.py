@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import db, llm
+from . import db, llm, vocab
 from .prompts import LEVELS
 
 router = APIRouter(prefix="/api/ai")
@@ -186,30 +186,57 @@ PASSAGE = """你是日语教材编写老师。按要求写一篇{kind}，难度 
 {{"title":"中文标题","description":"一句中文简介","dialog":[{{"speaker":"A","text":"日语句子","romaji":"罗马字"}}],"translation":["与 dialog 逐句对应的中文翻译（不带说话人）"]}}
 规则：{rule}；日语自然地道，词汇和语法符合难度；translation 的条数必须与 dialog 完全一致。"""
 KINDS = {"dialog": ("对话", "6～10 句，两人（A、B）交替，贴近生活场景"),
-         "story": ("短故事", "6～8 句，speaker 一律写 Narrator，有起承转合")}
+         "story": ("短故事", "6～8 句，speaker 一律写 Narrator，有起承转合"),
+         "article": ("中篇文章", "模仿日本报纸或杂志的文章（报道、专栏或特辑的书面语口吻），speaker 一律写 Narrator，每个元素是一句话；"
+                     "全部 text 合计必须在 300～500 个日语字符之间（约 12～18 句），分 3～4 段，每段第一句额外加字段 \"p\":true")}
+ARTICLE_MIN, ARTICLE_MAX = 300, 500
+ANY_TOPIC = {"article": "任选一个报纸杂志常见的话题（社会、文化、科技、环境、健康、旅行等）"}
+OWN_MAX, LINE_MAX = 3000, 140
 
 
 class PassageIn(BaseModel):
     level: str = Field("N4", pattern=LEVEL_RE)
-    kind: str = Field("dialog", pattern="^(dialog|story)$")
+    kind: str = Field("dialog", pattern="^(dialog|story|article)$")
     topic: str = Field("", max_length=60)
+
+
+def _length(data: dict) -> int:
+    return sum(len(str(d["text"]).strip()) for d in data["dialog"])
+
+
+async def _write(system: str, user: str) -> dict:
+    data = await _json(system, user, model=llm.QUIZ_MODEL, timeout=180)
+    dlg = [d for d in data.get("dialog", []) if d.get("text")]
+    tr = data.get("translation", [])
+    if len(dlg) < 3 or len(tr) != len(dlg):
+        raise HTTPException(502, "AI 生成的材料不完整，请重试")
+    data["dialog"] = dlg
+    return data
+
+
+def _store(level: str, kind: str, data: dict) -> int:
+    with db.conn() as c:
+        return c.execute("INSERT INTO passages(ts,level,kind,data) VALUES(?,?,?,?)",
+                         (db.now(), level, kind, json.dumps(data, ensure_ascii=False))).lastrowid
 
 
 async def generate_passage(body: PassageIn, save: bool = True) -> dict:
     """生成材料；save=False 时不写 passages 表（外部任务用）。"""
     name, rule = KINDS[body.kind]
-    user = "主题：" + (body.topic.strip() or "任选一个常见的生活场景，不要和常见的“餐厅点餐”重复")
-    data = await _json(PASSAGE.format(kind=name, level=_lv(body.level), rule=rule), user, model=llm.QUIZ_MODEL, timeout=180)
-    dlg = [d for d in data.get("dialog", []) if d.get("text")]
-    tr = data.get("translation", [])
-    if len(dlg) < 3 or len(tr) != len(dlg):
-        raise HTTPException(502, "AI 生成的材料不完整，请重试")
-    data["dialog"], data["id"] = dlg, 0
+    system = PASSAGE.format(kind=name, level=_lv(body.level), rule=rule)
+    user = "主题：" + (body.topic.strip() or ANY_TOPIC.get(body.kind, "任选一个常见的生活场景，不要和常见的“餐厅点餐”重复"))
+    data = await _write(system, user)
+    if body.kind == "article" and not ARTICLE_MIN <= _length(data) <= ARTICLE_MAX:
+        # 模型对字数把握不准：带着实际字数重写一次，取更接近要求的那篇
+        try:
+            again = await _write(system, user + f"\n（上一稿正文有 {_length(data)} 个字符，不符合要求。请写到 400 字左右。）")
+            mid = (ARTICLE_MIN + ARTICLE_MAX) / 2
+            data = min((data, again), key=lambda d: abs(_length(d) - mid))
+        except HTTPException:
+            pass  # 第二次失败就用第一稿
+    data["id"] = 0
     if save:
-        with db.conn() as c:
-            cur = c.execute("INSERT INTO passages(ts,level,kind,data) VALUES(?,?,?,?)",
-                            (db.now(), body.level, body.kind, json.dumps(data, ensure_ascii=False)))
-            data["id"] = cur.lastrowid
+        data["id"] = _store(body.level, body.kind, data)
     return data
 
 
@@ -218,15 +245,63 @@ async def passage(body: PassageIn):
     return await generate_passage(body)
 
 
+# ───────────────────────── 自创作（用户自己写或语音录入，不调用 AI）─────────────────────────
+class OwnIn(BaseModel):
+    level: str = Field("N4", pattern=LEVEL_RE)
+    title: str = Field("", max_length=40)
+    text: str = Field(min_length=1, max_length=OWN_MAX)
+
+
+def split_lines(text: str) -> list:
+    """按段落和句末标点切成逐句列表；没有标点的长句再按读点切开，保证能朗读和解析。"""
+    out = []
+    for para in text.splitlines():
+        first = True
+        for s in vocab.sentences(para) or ([para.strip()] if para.strip() else []):
+            while s:
+                cut = len(s)
+                if cut > LINE_MAX:
+                    comma = s.rfind("、", 0, LINE_MAX)
+                    cut = comma + 1 if comma > 0 else LINE_MAX
+                item = {"speaker": "", "text": s[:cut], "romaji": ""}
+                if first:
+                    item["p"], first = True, False
+                out.append(item)
+                s = s[cut:].strip()
+    return out
+
+
+@router.post("/passages/own")
+def save_own(body: OwnIn):
+    lines = split_lines(body.text.strip())
+    if not lines:
+        raise HTTPException(422, "还没有写内容")
+    title = body.title.strip() or lines[0]["text"][:20]
+    data = {"title": title, "description": lines[0]["text"][:40], "dialog": lines, "translation": [""] * len(lines), "id": 0}
+    data["id"] = _store(body.level, "own", data)
+    return data
+
+
+def _passage_row(r) -> dict:
+    d = json.loads(r["data"])
+    d.update(id=r["id"], ts=r["ts"], level=r["level"], kind=r["kind"])
+    return d
+
+
 @router.get("/passages")
 def passages(limit: int = 30):
     with db.conn() as c:
-        out = []
-        for r in c.execute("SELECT id,level,kind,data FROM passages ORDER BY id DESC LIMIT ?", (min(limit, 100),)):
-            d = json.loads(r["data"])
-            d.update(id=r["id"], level=r["level"], kind=r["kind"])
-            out.append(d)
-    return {"items": out}
+        rs = c.execute("SELECT * FROM passages ORDER BY ts DESC, id DESC LIMIT ?", (max(1, min(limit, 500)),)).fetchall()
+    return {"items": [_passage_row(r) for r in rs]}
+
+
+@router.get("/passages/{pid}")
+def one_passage(pid: int):
+    with db.conn() as c:
+        r = c.execute("SELECT * FROM passages WHERE id=?", (pid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "没有这篇材料")
+    return _passage_row(r)
 
 
 # ───────────────────────── 讲解（流式）─────────────────────────
@@ -239,11 +314,13 @@ ACTIONS = {
     "more": "请再给 5 个不同场景的例句，由易到难，每句后面用一句话点出这里用法的关键。",
     "practice": "请出 4 道小练习（填空或改写），题目写完后空一行，写「## 参考答案」并给出答案和一句解释。",
     "ask": "请回答学习者的问题，必要时给例句。",
+    "correct": "参考材料是学习者自己写的日语作文。请批改：先用一两句总评，再逐条列出需要改的地方（原句 → 改后：原因），"
+               "最后给出润色后的全文。本次总长可以超过 400 字。语音录入可能带来同音错字，一并指出。",
 }
 
 
 class TeachIn(BaseModel):
-    action: str = Field("explain", pattern="^(explain|more|practice|ask)$")
+    action: str = Field("explain", pattern="^(explain|more|practice|ask|correct)$")
     topic: str = Field(min_length=1, max_length=120)
     context: str = Field("", max_length=2500)
     question: str = Field("", max_length=300)

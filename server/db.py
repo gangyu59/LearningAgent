@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS ai_cache(key TEXT PRIMARY KEY, kind TEXT, value TEXT,
 CREATE TABLE IF NOT EXISTS passages(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, kind TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS chat_sessions(id INTEGER PRIMARY KEY, scenario TEXT, level TEXT, started INTEGER, updated INTEGER,
   seconds INTEGER DEFAULT 0, messages TEXT DEFAULT '[]', hint TEXT DEFAULT '', review TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS tombstones(kind TEXT, key TEXT, ts INTEGER, PRIMARY KEY(kind, key));   -- 删除记录，双机同步用
+CREATE TABLE IF NOT EXISTS known_words(word TEXT PRIMARY KEY, known INTEGER, ts INTEGER);      -- 标过“认识了”的词（known=0 表示又移回来了）
 """
 
 DEFAULT_SETTINGS = {"level": "N4", "voice": "", "rate": "0", "autoplay": "1", "open_zh": "0", "show_fix": "1",
@@ -47,6 +49,8 @@ def init() -> None:
             c.execute("UPDATE chat_sessions SET ended=1")
         if "title" not in {r["name"] for r in c.execute("PRAGMA table_info(chat_sessions)")}:
             c.execute("ALTER TABLE chat_sessions ADD COLUMN title TEXT DEFAULT ''")  # 用户给历史对话起的小标题
+        if "title_updated" not in {r["name"] for r in c.execute("PRAGMA table_info(chat_sessions)")}:
+            c.execute("ALTER TABLE chat_sessions ADD COLUMN title_updated INTEGER DEFAULT 0")  # 标题设置时间，同步冲突时后设的为准
 
 
 @contextmanager
@@ -78,6 +82,11 @@ def rows(cur) -> list:
 
 
 # ───────── 活动统计 ─────────
+def tombstone(c, kind: str, key: str) -> None:
+    """记下“这条被删了”，否则下次同步会从另一台机器带回来。"""
+    c.execute("INSERT OR REPLACE INTO tombstones(kind,key,ts) VALUES(?,?,?)", (kind, key, now()))
+
+
 def bump(c, field: str, n: int = 1) -> None:
     assert field in {"reviews", "chat_turns", "quiz_q", "items", "seconds"}
     c.execute("INSERT OR IGNORE INTO activity(day) VALUES(?)", (today(),))
