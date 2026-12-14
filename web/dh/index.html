@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<base href="vendor/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数字人</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  /* 原视频是竖版半身像：放大两倍，只露头肩 */
+  #canvas_video { position: absolute; height: 200%; left: 50%; transform: translateX(-50%); }
+  #canvas_gl, #canvasEl { position: absolute; top: -9999px; left: -9999px; }
+  #canvas_gl { width: 184px; height: 184px; }
+  #screen { position: absolute; width: 1px; height: 1px; right: 0; bottom: 0; overflow: hidden; }
+  #screen2, #loadingSpinner { display: none; }
+  #startMessage { position: absolute; inset: 0; display: grid; place-items: center; font: 13px system-ui; }
+</style>
+</head>
+<body>
+<canvas id="canvas_video"></canvas>
+<canvas id="canvasEl"></canvas>
+<canvas id="canvas_gl" width="184" height="184"></canvas>
+<div id="screen"></div><div id="screen2"></div><div id="loadingSpinner"></div>
+<div id="startMessage">数字人加载中…</div>
+<script src="js/pako.min.js"></script>
+<script src="js/DHLiveMini.js"></script>
+<script src="js/MiniMateLoader.js"></script>
+<script src="js/MiniLive2.js"></script>
+<script src="../stage.js"></script>
+</body>
+</html>

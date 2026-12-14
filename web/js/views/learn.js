@@ -1,11 +1,12 @@
 /* 日语学习：课程 / 语法 / 听力 / 写作 / 测验。静态教材 + AI 讲解、出题、故事与文章。 */
-import { h, header, seg, spinner, empty, toast, iconBtn, ico, copyText } from "../ui.js";
-import { api, errBox } from "../api.js";
+import { h, header, seg, spinner, empty, toast, iconBtn, ico, copyText, jaOnly } from "../ui.js";
+import { api, errBox, LS } from "../api.js";
 import { settings, content, GROUPS, groupOf, pending } from "../store.js";
 import { icon } from "../icons.js";
 import { render } from "../md.js";
 import { showAnalyze } from "../analyze.js";
-import { say, stopAll, bindSpeak, prefetch, FEMALE, MALE } from "../audio.js";
+import { say, stopAll, bindSpeak, prefetch, onSpeech, FEMALE, MALE } from "../audio.js";
+import { createCast, genderOf } from "../avatar/index.js";
 import { showVocab } from "../vocab.js";
 import { writingPanel } from "./writing.js";
 import { mount as mountTest } from "./test.js";
@@ -62,17 +63,27 @@ async function list(page, kind, group, cleanups) {
 async function detail(page, kind, group, id, cleanups) {
   const back = `#/learn/${kind}/${group}`;
   page.append(spinner());
-  let item;
+  let item, items = [];
   try {
     if (group === "ai") item = await api.get(`api/ai/passages/${encodeURIComponent(id)}`);
-    else item = (await content(fileOf(kind, group))).find(x => String(x.id) === id);
+    else {
+      items = await content(fileOf(kind, group));
+      item = items.find(x => String(x.id) === id);
+    }
   } catch (e) { page.textContent = ""; page.append(header("出错了", { back }), errBox(e)); return; }
+  if (!page.isConnected) return;   // 加载期间已经翻到别处
   page.textContent = "";
   if (!item) { page.append(header("没找到", { back }), empty("🤔", "没有这一项")); return; }
 
   const key = `${group}:${item.id}`, pk = progressKind(kind), own = item.kind === "own";
   api.put("api/progress", { kind: pk, item: key, status: "seen" }).catch(() => {});
   page.append(header(item.title, { back, sub: item.description || item.objective }));
+  const pagers = [h("div"), h("div")];   // 正文前后各一个，不用回列表就能换篇
+  page.append(pagers[0]);
+  const fillPagers = list => pagers.forEach(box => box.replaceChildren(...pager(list, item.id, `#/learn/${kind}/${group}`)));
+  // AI 材料按类型（短故事/文章/自创作）分开翻，顺序同列表页
+  if (group === "ai") api.get("api/ai/passages?limit=500").then(r => fillPagers(r.items.filter(x => x.kind === item.kind))).catch(() => {});
+  else fillPagers(items);
 
   const doneBtn = h("button.btn", { onclick: async () => {
     try { await api.put("api/progress", { kind: pk, item: key, status: "done" }); doneBtn.className = "btn"; doneBtn.innerHTML = icon("check") + " 已完成"; doneBtn.disabled = true; toast("已标记完成 👍"); } catch (e) { toast(e.message); }
@@ -99,7 +110,20 @@ async function detail(page, kind, group, id, cleanups) {
   const ACTIONS = own ? [["correct", "批改润色"], ["practice", "出几道练习"]]
     : kind === "listening" || kind === "writing" ? [["more", "更多类似表达"], ["practice", "出几道练习"]] : [["explain", "讲解一下"], ["more", "多给几个例句"], ["practice", "出几道练习"]];
   const t = teachPanel({ topic: TOPIC[kind] + item.title, context, cleanups, actions: ACTIONS });
-  page.append(t);
+  page.append(t, pagers[1]);
+}
+
+/** 上一个 / 下一个，顺序与列表页一致；到头的一侧置灰 */
+function pager(list, id, base) {
+  const i = list.findIndex(x => x.id === id);
+  if (i < 0 || list.length < 2) return [];
+  const link = (it, label, ...parts) => it
+    ? h("a.btn.sm", { href: `${base}/${it.id}`, title: it.title, "aria-label": `${label}：${it.title}` }, ...parts)
+    : h("span.btn.sm.off", { "aria-disabled": "true" }, ...parts);
+  return [h("div.pager", {},
+    link(list[i - 1], "上一个", ico("left"), "上一个"),
+    h("span.faint.small", {}, `${i + 1} / ${list.length}`),
+    link(list[i + 1], "下一个", "下一个", ico("right")))];
 }
 
 /** 对话/例句列表 + 播放控制。返回给 AI/出题用的文字材料。 */
@@ -108,7 +132,13 @@ function dialogue(page, kind, item, cleanups) {
   const audible = kind === "listening" || kind === "writing";
   const speakers = [...new Set(lines.map(l => l.speaker))];
   const multi = speakers.length > 1 && audible;
-  const voiceOf = sp => (!multi ? undefined : sp === speakers[0] ? FEMALE : sp === speakers[1] ? MALE : undefined);
+  // 数字人：听力对话两个人物各说各的；读故事/文章一个人物，可以换
+  const reading = kind === "writing", pair = !reading && multi;
+  let who = LS.get("read_avatar_who") || genderOf(settings.get("voice")), cast = null;
+  const voiceOf = sp => {
+    if (reading && LS.get("chat_avatar") === "1") return who === "male" ? MALE : FEMALE;
+    return !multi ? undefined : sp === speakers[0] ? FEMALE : sp === speakers[1] ? MALE : undefined;
+  };
   const st = { playing: false, token: 0, slow: false, hide: false, rm: false, tr: kind === "grammar", cur: -1 };
   const listEl = h("div.dlg");
   const rowEls = lines.map((l, i) => {
@@ -147,6 +177,33 @@ function dialogue(page, kind, item, cleanups) {
   // 只复制日语原文：同一段的句子接在一起，段落之间换行
   if (kind === "writing") ctl.append(h("button.chip", { onclick: () => copyText(lines.map((l, i) => (i && l.p ? "\n" : "") + l.text).join("")) }, ico("copy"), "复制全文"));
   apply();
+  if (audible) {
+    const stage = h("div.avatar-stage.sticky", { hidden: true });
+    const whoBtn = h("button.btn.sm.avatar-who", { onclick: () => {
+      who = who === "male" ? "female" : "male"; LS.set("read_avatar_who", who);
+      if (st.playing) playAll();   // 先停下，换完声音再重新播
+      stopAll(); document.querySelectorAll(".sp-on").forEach(b => b.classList.remove("on", "sp-on"));
+      draw();
+    } });
+    const draw = () => {
+      const on = LS.get("chat_avatar") === "1";
+      cast?.dispose(); cast = null; stage.textContent = ""; stage.hidden = !on;
+      if (!on) return;
+      cast = createCast(stage, pair ? ["female", "male"] : [reading ? who : genderOf(settings.get("voice"))]);
+      if (reading) { whoBtn.textContent = who === "male" ? "换女性" : "换男性"; stage.append(whoBtn); }
+    };
+    const chip = h("button.chip", { onclick: () => {
+      const on = LS.get("chat_avatar") !== "1";
+      LS.set("chat_avatar", on ? "1" : "0"); chip.classList.toggle("on", on); draw();
+    } }, "数字人");
+    chip.classList.toggle("on", LS.get("chat_avatar") === "1");
+    ctl.append(chip);
+    const texts = new Set(lines.map(l => jaOnly(l.text)));   // AI 老师讲解里的例句不归数字人念
+    const off = onSpeech(speech => cast?.speak(speech && texts.has(speech.text) ? speech : null));
+    cleanups.push(() => { off(); cast?.dispose(); cast = null; });
+    page.append(stage);
+    draw();
+  }
   page.append(ctl, listEl);
   return lines.map((l, i) => (multi ? l.speaker + "：" : "") + l.text + (trs[i] ? `（${trs[i]}）` : "")).join("\n").slice(0, 2400);
 }

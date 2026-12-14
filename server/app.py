@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ACCESS_CODE = os.environ.get("JC_ACCESS_CODE", "")  # 设了就要求 /api/* 带口令（ngrok 暴露公网时务必设置）
 WEB = ROOT / "web"  # 只有这个目录对外提供静态文件，源码、数据库、虚拟环境都不在里面
 MAX_PCM = 16000 * 2 * 60
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 STARTED = time.monotonic()
 
 app = FastAPI(title="LearningAgent")
@@ -39,6 +39,10 @@ async def guard(request: Request, call_next):
     resp = await call_next(request)
     if not path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-cache"
+    if path.startswith("/dh/"):   # 数字人里有不开源的第三方 wasm：不许它连外网
+        resp.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; "
+                                                   "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
+                                                   "connect-src 'self' data: blob:")
     return resp
 
 
@@ -118,11 +122,20 @@ def _sse(obj: dict) -> str:
     return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
 
 
+def past_openings(scenario: str, limit: int = 8) -> list[str]:
+    """同一场景最近几次对话的前几句，开场时让 AI 避开这些话题。"""
+    with db.conn() as c:
+        rows = c.execute("SELECT messages FROM chat_sessions WHERE scenario=? AND messages LIKE ? ORDER BY started DESC, id DESC LIMIT ?",
+                         (scenario, '%"role": "user"%', limit)).fetchall()
+    return [" / ".join(str(m.get("content", ""))[:40] for m in json.loads(r["messages"])[:4]) for r in rows]
+
+
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     """SSE：{type:'ja',text:增量} … {type:'done',ja,zh,fix,hint}；出错 {type:'error',message}。"""
     system = prompts.system_prompt(body.scenario, body.level, body.persona)
-    user = prompts.build_user([m.model_dump() for m in body.messages])
+    past = [] if body.messages else past_openings(body.scenario)
+    user = prompts.build_user([m.model_dump() for m in body.messages], past=past)
 
     async def gen():
         buf, sent = "", 0

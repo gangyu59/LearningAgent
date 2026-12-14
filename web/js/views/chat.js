@@ -3,7 +3,8 @@ import { h, iconBtn, toast, sheet, confirmBox, promptBox, spinner, sentences } f
 import { api, errBox, LS } from "../api.js";
 import { settings, wordbook, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
-import { Speaker, sentenceSplitter, startRecording, unlock, stopAll, bindSpeak, onFallback, prefetch, say, MALE, FEMALE } from "../audio.js";
+import { Speaker, sentenceSplitter, startRecording, unlock, stopAll, bindSpeak, onFallback, onSpeech, prefetch, say, MALE, FEMALE } from "../audio.js";
+import { createCast, genderOf } from "../avatar/index.js";
 import { showAnalyze } from "../analyze.js";
 import { showVocab } from "../vocab.js";
 
@@ -34,7 +35,10 @@ export async function mount(root) {
   const zhToggle = toggle("翻译", settings.bool("open_zh"), on => { settings.set("open_zh", on ? "1" : "0"); refreshAll(); annotate(); });
   const romaToggle = toggle("罗马音", S.roma, on => { S.roma = on; LS.set("chat_romaji", on ? "1" : "0"); refreshAll(); annotate(); });
   const vocabBtn = h("button.btn.sm", { title: "列出对话里生词本还没有的词", onclick: () => { setAuto(false); stopSpeaking(); showVocab({ scenario: S.scenario, sessionId: S.id }); } }, "📝 挑生词");
-  const tools = h("div.chat-tools", {}, autoBtn, playBtn, vocabBtn, zhToggle, romaToggle);
+  const avatarToggle = toggle("数字人", LS.get("chat_avatar", "0") === "1", on => { LS.set("chat_avatar", on ? "1" : "0"); showAvatar(); });
+  const tools = h("div.chat-tools", {}, autoBtn, playBtn, vocabBtn, zhToggle, romaToggle, avatarToggle);
+  const stage = h("div.avatar-stage", { hidden: true });
+  let avatar = null;
   const msgs = h("div.msgs", { "aria-live": "polite" });
   const talkLabel = h("span", {}, "点击或长按说话");
   const talk = h("button.talk", {}, h("span.wave", {}, h("b"), h("b"), h("b"), h("b"), h("b")), talkLabel);
@@ -47,14 +51,25 @@ export async function mount(root) {
   const textRow = h("div.row", { hidden: true }, micBtn, input, sendBtn);
   const reviewBtn = h("button.btn.sm.primary", { onclick: () => reviewHistory() }, "查看复盘");
   const viewRow = h("div.row", { hidden: true }, h("button.btn.sm.ghost", { onclick: () => leaveHistory() }, "‹ 返回"), reviewBtn, h("button.btn.sm.ghost", { onclick: () => renameSession(S.id, S.name) }, "✎ 标题"), h("span.grow"), h("button.btn.sm.danger", { onclick: () => deleteHistory() }, "删除"));
-  const bottom = h("div.chat-bottom", { hidden: true }, viewRow, voiceRow, textRow, tools);
+  const pagerRow = h("div.pager", { hidden: true });   // 回看时在同场景的历史对话之间翻
+  const bottom = h("div.chat-bottom", { hidden: true }, pagerRow, viewRow, voiceRow, textRow, tools);
   const banner = h("div.err", { hidden: true, style: { margin: "8px 14px 0", borderRadius: "10px" } });
-  wrap.append(h("div.chat-top", {}, levelSel, title, historyBtn, endBtn), banner, msgs, bottom);
+  wrap.append(h("div.chat-top", {}, levelSel, title, historyBtn, endBtn), banner, stage, msgs, bottom);
   // 点任意朗读按钮时，让出播放器：结束整段播放
   msgs.addEventListener("click", e => { if (e.target.closest(".spk")) stopReplay(false); }, true);
 
   const scrollDown = () => requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
   onFallback(() => toast("神经网络语音暂不可用，已改用浏览器朗读"));
+
+  /* ───── 数字人：只在对话或回看时显示；AI 那一方说话时动嘴 ───── */
+  function showAvatar() {
+    const on = avatarToggle.firstChild.checked && !bottom.hidden;
+    stage.hidden = !on;
+    // 左边是对方、右边是我，和气泡的左右一致
+    if (on && !avatar) avatar = createCast(stage, [genderOf(aiVoice()), genderOf(myVoice())]);
+    else if (!on && avatar) { avatar.dispose(); avatar = null; }
+  }
+  const offSpeech = onSpeech(speech => avatar?.speak(speech));
 
   /* ───── 自动对话：按 AI 给的提示一直聊下去 ───── */
   function setAuto(on) {
@@ -73,7 +88,7 @@ export async function mount(root) {
 
   /* ───── 两个角色的声音：AI 用设置里的声音，我方用另一种性别 ───── */
   const aiVoice = () => settings.get("voice") || S.defaultVoice;
-  const myVoice = () => (aiVoice() === MALE ? FEMALE : MALE);
+  const myVoice = () => (genderOf(aiVoice()) === "male" ? FEMALE : MALE);
   const voiceOf = role => ({ voice: role === "user" ? myVoice() : aiVoice() });
 
   /* ───── 完整对话：从头播放现有对话 ───── */
@@ -173,10 +188,11 @@ export async function mount(root) {
   // 三种界面：welcome 选场景 / live 对话中 / view 回看历史
   function setMode(mode) {
     const view = mode === "view", live = mode === "live";
-    if (!view) S.viewing = null;
+    if (!view) { S.viewing = null; pagerRow.hidden = true; }
     bottom.hidden = mode === "welcome"; viewRow.hidden = !view;
     voiceRow.hidden = view || S.text; textRow.hidden = view || !S.text;
     autoBtn.hidden = view; endBtn.hidden = !live; historyBtn.hidden = view; levelSel.hidden = view;
+    showAvatar();
   }
   const fetchHistory = async name => (await api.get(`api/chat/sessions?limit=500&scenario=${encodeURIComponent(name)}`)).items;
   const dayOf = ts => new Date(ts * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
@@ -187,9 +203,25 @@ export async function mount(root) {
     if (v === null) return null;
     try {
       const { title: name } = await api.patch(`api/chat/sessions/${id}`, { title: v.trim().slice(0, 40) });
-      if (S.id === id) { S.name = name; drawTitle(); }
+      if (S.id === id) { S.name = name; drawTitle(); if (S.viewing) drawPager(); }   // 改标题会改变顺序
       return name;
     } catch (e) { toast(e.message); return null; }
+  }
+  // 列表与翻页共用的顺序：起过标题的按标题排在前，其余从新到旧
+  function historyOrder(items) {
+    const byTime = [...items].sort((a, b) => b.started - a.started);
+    return { titled: byTime.filter(it => it.title).sort((a, b) => a.title.localeCompare(b.title, "zh-CN")), rest: byTime.filter(it => !it.title) };
+  }
+  async function drawPager() {
+    const id = S.id, back = S.viewing?.back;
+    let all = [];
+    try { const { titled, rest } = historyOrder(await fetchHistory(S.scenario)); all = [...titled, ...rest].filter(it => it.id !== back); } catch (e) { toast(e.message); }
+    if (S.dead || !S.viewing || S.id !== id) return;
+    const i = all.findIndex(it => it.id === id);
+    pagerRow.hidden = i < 0 || all.length < 2;
+    if (pagerRow.hidden) return;
+    const step = (it, ...parts) => h("button.btn.sm" + (it ? "" : ".off"), { disabled: !it, title: it ? it.title || it.preview : "", onclick: () => openHistory(it.id) }, ...parts);
+    pagerRow.replaceChildren(step(all[i - 1], "‹ 上一个"), h("span.faint.small", {}, `${i + 1} / ${all.length}`), step(all[i + 1], "下一个 ›"));
   }
   // 起过标题的按标题挑；没标题的按日期挑。输入关键字时两类一起搜
   function historyBrowser(items, open) {
@@ -210,8 +242,7 @@ export async function mount(root) {
         body.append(hit.length ? h("div.list", {}, ...hit.map(it => row(it, `${dayOf(it.started)} ${timeOf(it.started)}`))) : h("p.muted.small", {}, "没有找到匹配的对话。"));
         return;
       }
-      const titled = items.filter(it => it.title).sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
-      const rest = items.filter(it => !it.title);
+      const { titled, rest } = historyOrder(items);
       if (titled.length) body.append(h("div.faint.small", {}, `按标题选（${titled.length}）`), h("div.list", {}, ...titled.map(it => row(it, `${dayOf(it.started)} ${timeOf(it.started)}`))));
       if (!rest.length) return;
       const days = new Map();
@@ -243,22 +274,24 @@ export async function mount(root) {
       load();
     });
   }
+  let opening = 0;   // 连续翻页时只认最后一次
   async function openHistory(id) {
+    const t = ++opening;
     setAuto(false);
     if (S.busy) { toast("等对方说完再查看历史"); return; }
     stopSpeaking(); cancelRecording(); unlock();
-    const back = S.started ? S.id : 0;
+    const back = S.viewing ? S.viewing.back : S.started ? S.id : 0;
     let d;
     try { d = await api.get(`api/chat/sessions/${id}`); } catch (e) { toast(e.message); return; }
-    if (S.dead) return;
+    if (S.dead || t !== opening) return;
     setMode("view"); S.viewing = { back, review: d.review, level: d.level };
     Object.assign(S, { id: d.id, scenario: d.scenario, messages: d.messages, hint: d.hint, started: false });
     S.name = d.title || ""; S.startedAt = d.started; drawTitle();
     reviewBtn.textContent = d.review ? "查看复盘" : "生成复盘";
-    drawAll(); msgs.scrollTop = 0; requestAnimationFrame(() => { msgs.scrollTop = 0; }); annotate();
+    drawAll(); msgs.scrollTop = 0; requestAnimationFrame(() => { msgs.scrollTop = 0; }); annotate(); drawPager();
   }
   async function leaveHistory() {
-    stopSpeaking();
+    opening++; stopSpeaking();
     const back = S.viewing?.back;
     if (back) {
       try { const d = await api.get(`api/chat/sessions/${back}`); if (!S.dead) resume(d); return; } catch (e) { toast(e.message); }
@@ -339,9 +372,9 @@ export async function mount(root) {
     S.busy = true; S.hint = null; drawHint(); setTalk(); if (!gated) stopSpeaking();
     const row = renderMsg({ role: "assistant", content: "" }); row.classList.add("typing"); msgs.append(row); scrollDown();
     let spEnd; const spDone = new Promise(r => { spEnd = r; });
-    const sp = S.speaker = new Speaker(() => { if (S.speaker === sp) S.speaker = null; spEnd(); });
+    const sp = S.speaker = new Speaker(() => { if (S.speaker === sp) S.speaker = null; spEnd(); }, voiceOf("assistant"));
     let ok = false;
-    const split = sentenceSplitter(s => { if (S.auto || settings.bool("autoplay")) { prefetch(s); gate.then(() => sp.enqueue(s)); } });
+    const split = sentenceSplitter(s => { if (S.auto || settings.bool("autoplay")) { prefetch(s, aiVoice()); gate.then(() => sp.enqueue(s)); } });
     let text = "";
     S.abort = new AbortController();
     try {
@@ -486,5 +519,5 @@ export async function mount(root) {
   } catch (e) { banner.hidden = false; banner.textContent = "连不上后端：" + e.message; showWelcome(); }
   setTalk();
 
-  return () => { S.dead = true; S.abort?.abort(); stopSpeaking(); cancelRecording(); root.style.overflow = ""; };
+  return () => { offSpeech(); avatar?.dispose(); avatar = null; S.dead = true; S.abort?.abort(); stopSpeaking(); cancelRecording(); root.style.overflow = ""; };
 }

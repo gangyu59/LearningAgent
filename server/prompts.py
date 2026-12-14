@@ -1,6 +1,7 @@
 """日语会话老师的提示词与回复解析。
 
 回复格式（便于边生成边朗读）：第一段只有日语，之后用独占一行的 [ZH] [FIX] [HINT] 分段。"""
+import random
 import re
 
 LEVELS = {
@@ -35,6 +36,7 @@ SYSTEM = """你是一位亲切的日本人会话伙伴「{persona}」，正在�
 4. [HINT] 之后三行：学习者下一句可以说的日语（符合其水平、紧扣当前话题）；这句日语的平假名读音；这句日语的中文意思。
 
 其他规则：
+- 一个话题聊了三四轮后，自然地引到本场景里的另一件事上，不要一直围着同一个细节问。
 - 学习者如果用中文提问，用简短日语回应并温和引导回到日语。
 - 学习者的话可能来自语音识别，个别字可能有误，按上下文理解，不要纠结标点和同音字。
 - 如果对话刚开始（还没有学习者发言），用日语打招呼并开启与场景相关的话题，[FIX] 写 OK。"""
@@ -47,11 +49,25 @@ def system_prompt(scenario: str, level: str, persona: str) -> str:
                          level=LEVELS.get(level, LEVELS["N4"]))
 
 
-def build_user(messages: list, max_turns: int = 10) -> str:
+# 开场的切入角度，随机抽一个：模型每次拿到同样的指令，只会挑最常见的那个话题
+ANGLES = ["刚发生的一件趣事", "遇到了一个小麻烦", "想请对方帮个忙", "一起商量接下来的计划", "聊各自的喜好", "聊以前的一次经历",
+          "注意到了眼前的某样东西", "听说了一个新消息", "给对方提建议或推荐", "有件事拿不定主意"]
+
+
+def _opening(past: list) -> str:
+    text = ("（学习者刚走进场景，还没有开口。请你按上面的排版，先用日语说第一句话。）\n"
+            f"这次的切入角度：{random.choice(ANGLES)}。第一句话就要带出一个具体的话题，不要只问笼统的问候。")
+    if past:
+        text += "\n以下是这个场景以前聊过的对话开头。这次要换一个明显不同的话题，不要重复其中的内容、科目或事件：\n"
+        text += "\n".join("- " + p for p in past)
+    return text
+
+
+def build_user(messages: list, max_turns: int = 10, past: list = ()) -> str:
     """把历史拼成一段文字喂给命令行（它是一次性调用，没有会话记忆）。"""
     msgs = [m for m in messages if m.get("content", "").strip()][-max_turns * 2:]
     if not msgs:
-        return "（学习者刚走进场景，还没有开口。请你按上面的排版，先用日语说第一句话。）"
+        return _opening(list(past))
     lines = []
     for m in msgs:
         who = "会话伙伴" if m["role"] == "assistant" else "学习者"

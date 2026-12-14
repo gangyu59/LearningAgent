@@ -78,6 +78,11 @@ function fetchSeg(text, voice, rate) {
 }
 export const prefetch = (text, voice, rate) => { fetchSeg(jaOnly(text), voice ?? prefs().voice, rate ?? prefs().rate).catch(() => {}); };
 
+// 朗读事件：给数字人对口型用。只旁听，不改变播放链路
+const speechListeners = new Set();
+export const onSpeech = fn => { speechListeners.add(fn); return () => speechListeners.delete(fn); };
+const emit = speech => speechListeners.forEach(fn => { try { fn(speech); } catch (e) { console.error(e); } });
+
 function playBlob(blob) {
   return new Promise((resolve, reject) => {
     const u = URL.createObjectURL(blob);
@@ -113,17 +118,22 @@ export async function say(text, opts = {}) {
     try {
       const blob = await fetchSeg(text, voice, rate);
       if (gen !== st.gen) return;
-      await playBlob(blob);
+      emit({ text, voice, blob, time: () => el.currentTime, playing: () => !el.paused });
+      try { await playBlob(blob); } finally { if (gen === st.gen) emit(null); }
       return;
     } catch (e) {
       if (gen !== st.gen) return;
       if (!(e instanceof ApiError && e.status === 401)) { st.fallback = true; st.onFallback?.(e); }
     }
   }
-  if (gen === st.gen) await speakFallback(text, lang, rate);
+  if (gen !== st.gen) return;
+  const t0 = performance.now();
+  emit({ text, voice, blob: null, time: () => (performance.now() - t0) / 1000, playing: () => true });
+  try { await speakFallback(text, lang, rate); } finally { if (gen === st.gen) emit(null); }
 }
 export function stopAll() {
   st.gen++;
+  emit(null);
   try { el.onended = el.onerror = null; el.pause(); } catch { /* */ }
   try { st.cancel?.(); } catch { /* */ }
   try { window.speechSynthesis?.cancel(); } catch { /* */ }

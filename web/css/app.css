@@ -74,6 +74,10 @@ a.card:active, .card.tap:active { transform: scale(.992); }
 .btn.lg { padding: 13px 22px; font-size: 16px; }
 .btn.block { display: flex; width: 100%; }
 .btn.sm { padding: 5px 11px; font-size: 13px; }
+.btn.off { opacity: .4; cursor: default; }
+.btn.off:hover { filter: none; } .btn.off:active { transform: none; }
+.pager[hidden] { display: none; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; }
 .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--ink2); flex: none; transition: background .12s, color .12s; }
 .icon-btn:hover { background: var(--soft); color: var(--brand); }
 .icon-btn.on { background: var(--brand); color: var(--brand-ink); }
@@ -202,7 +206,13 @@ textarea.compose { min-height: 180px; font-size: 17px; line-height: 1.7; }
 .level-sel { flex: none; padding: 5px 8px; font-size: 13px; font-weight: 700; color: var(--brand); background: var(--soft); border-radius: 99px; }
 .chat-top .level-sel { width: auto; }
 .pill { padding: 3px 10px; border-radius: 99px; background: var(--soft); color: var(--brand); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.msgs { flex: 1; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; }
+.avatar-stage { background: var(--soft); flex: none; position: relative; height: 34vh; min-height: 180px; border-bottom: 1px solid var(--line); }
+.avatar-stage[hidden] { display: none; }
+.avatar-stage { display: flex; }
+.avatar-frame { display: block; flex: 1; min-width: 0; height: 100%; border: 0; }
+.avatar-stage.sticky { position: sticky; top: 0; z-index: 3; height: 30vh; margin-bottom: 12px; border-radius: var(--r); overflow: hidden; }
+.avatar-who { position: absolute; top: 8px; right: 8px; }
+.msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; }
 .bubble-row { display: flex; } .bubble-row.me { justify-content: flex-end; }
 .bubble { max-width: 84%; padding: 10px 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .me .bubble { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); border-bottom-right-radius: 6px; }
