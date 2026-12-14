@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS passages(id INTEGER PRIMARY KEY, ts INTEGER, level TE
 CREATE TABLE IF NOT EXISTS chat_sessions(id INTEGER PRIMARY KEY, scenario TEXT, level TEXT, started INTEGER, updated INTEGER,
   seconds INTEGER DEFAULT 0, messages TEXT DEFAULT '[]', hint TEXT DEFAULT '', review TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS tombstones(kind TEXT, key TEXT, ts INTEGER, PRIMARY KEY(kind, key));   -- 删除记录，双机同步用
-CREATE TABLE IF NOT EXISTS known_words(word TEXT PRIMARY KEY, known INTEGER, ts INTEGER);      -- 标过“认识了”的词（known=0 表示又移回来了）
+CREATE TABLE IF NOT EXISTS known_words(word TEXT PRIMARY KEY, known INTEGER, ts INTEGER);      -- 熟词库：认识了/从生词库删掉的词（known=0 表示又移出了）
 """
 
 DEFAULT_SETTINGS = {"level": "N4", "voice": "", "rate": "0", "autoplay": "1", "open_zh": "0", "show_fix": "1",
@@ -51,6 +51,9 @@ def init() -> None:
             c.execute("ALTER TABLE chat_sessions ADD COLUMN title TEXT DEFAULT ''")  # 用户给历史对话起的小标题
         if "title_updated" not in {r["name"] for r in c.execute("PRAGMA table_info(chat_sessions)")}:
             c.execute("ALTER TABLE chat_sessions ADD COLUMN title_updated INTEGER DEFAULT 0")  # 标题设置时间，同步冲突时后设的为准
+        # 以前从生词库删掉的词补进熟词库（已经重新加回、或从熟词库移出过的不动）
+        c.execute("INSERT OR IGNORE INTO known_words(word,known,ts) SELECT key,1,ts FROM tombstones "
+                  "WHERE kind='card' AND key NOT IN (SELECT word FROM cards)")
 
 
 @contextmanager

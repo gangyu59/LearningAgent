@@ -47,7 +47,7 @@ export async function mount(root) {
       bindSpeak(iconBtn("speaker", "朗读", null), () => r.text, () => speakOpts(tl)), iconBtn("copy", "复制", () => copyText(r.text)))));
     if (d.grammar?.length) box.append(h("h2.sec", {}, "译文语法"), ...d.grammar.map(g => h("div", { style: { margin: "4px 0" } }, h("b", {}, g.point), h("span.muted", {}, "　" + g.note))));
     if (d.words?.length) box.append(h("h2.sec", {}, "译文生词"), ...d.words.map(w => {
-      const b = h("button.icon-btn", { title: "加入生词本", html: icon(wordbook.has(w.w) ? "check" : "plus") });
+      const b = h("button.icon-btn", { title: "加入生词库", html: icon(wordbook.has(w.w) ? "check" : "plus") });
       b.onclick = async () => { if (wordbook.has(w.w)) return; try { await wordbook.add({ word: w.w, kana: w.r && w.r !== w.w && tl === "ja" ? w.r : "", meaning: w.m || "", example_ja: tl === "ja" ? (d.results.find(r => r.lang === "ja")?.text || "") : "", source: "translate" }); b.innerHTML = icon("check"); } catch (e) { toast(e.message); } };
       return h("div.row", { style: { padding: "3px 0" } }, h("b", {}, w.w), h("span.muted", {}, w.r || ""), h("span.grow", { style: { textAlign: "right" } }, w.m), b);
     }));

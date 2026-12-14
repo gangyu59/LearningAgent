@@ -1,11 +1,11 @@
-"""生词清单（对话、故事/文章）：提取（本地分词）、批量加入生词本、标记“认识了”。"""
+"""生词清单（对话、故事/文章）：提取（本地分词）、批量加入生词库、标记“认识了”。"""
 import json
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db, llm, vocab
-from .routes_data import CardIn, _upsert
+from .routes_data import CardIn, _upsert, mark_known
 
 router = APIRouter(prefix="/api/vocab")
 
@@ -35,9 +35,12 @@ def list_words(scenario: str = "", session_id: int = 0, passage_id: int = 0, pas
             else:
                 rs = c.execute("SELECT messages FROM chat_sessions WHERE scenario=? ORDER BY started, id", (scenario,)).fetchall()
             sessions = [json.loads(r[0] or "[]") for r in rs]
-        have = set()
-        for r in c.execute("SELECT word,kana FROM cards"):
-            have.update(x for x in (r["word"], r["kana"]) if x)
+        have, by_reading = {}, {}
+        for r in c.execute("SELECT word,kana,last_review FROM cards"):
+            have[r["word"]] = r["last_review"] is not None
+            if r["kana"]:
+                by_reading[r["kana"]] = r["last_review"] is not None
+        have = {**by_reading, **have}
         known = {r[0] for r in c.execute("SELECT word FROM known_words WHERE known=1")}
         gloss = vocab.glossary(c)
     try:
@@ -51,12 +54,20 @@ class KnownIn(BaseModel):
     known: bool = True
 
 
+@router.get("/known")
+def list_known():
+    """熟词库全部内容，新放进去的在前；释义取本地已有的。"""
+    with db.conn() as c:
+        words = [r[0] for r in c.execute("SELECT word FROM known_words WHERE known=1 ORDER BY ts DESC, word")]
+        gloss = vocab.glossary(c)
+    return {"items": [{"word": w, "kana": gloss.get(w, {}).get("kana", ""), "meaning": gloss.get(w, {}).get("meaning", "")} for w in words]}
+
+
 @router.post("/known")
 def set_known(body: KnownIn):
-    t = db.now()
     with db.conn() as c:
         for w in body.words:
-            c.execute("INSERT OR REPLACE INTO known_words(word,known,ts) VALUES(?,?,?)", (w[:60], int(body.known), t))
+            mark_known(c, w[:60], body.known)
     return {"ok": True}
 
 

@@ -27,11 +27,11 @@ export async function mount(root) {
     hero.append(h("div.row", {}, h("div.grow", {}, h("div.small", { style: { opacity: .85 } }, "今日の復習"), h("div.big", {}, s.due, h("span", { style: { fontSize: "16px", fontWeight: 600 } }, " 张待复习"))),
       h("a.btn.lg", { href: "#/review" }, "开始复习")));
   } else if (s.total_cards === 0) {
-    hero.append(h("div.row", {}, h("div.grow", {}, h("b", { style: { fontSize: "18px" } }, "还没有生词"), h("div.small", { style: { opacity: .85 } }, "从词典、对话、翻译里把不会的词加入生词本，这里就会按遗忘曲线安排复习")),
+    hero.append(h("div.row", {}, h("div.grow", {}, h("b", { style: { fontSize: "18px" } }, "还没有生词"), h("div.small", { style: { opacity: .85 } }, "从词典、对话、翻译里把不会的词加入生词库，这里就会按遗忘曲线安排复习")),
       h("a.btn", { href: "#/words/dict" }, "去添加")));
   } else {
-    hero.append(h("div.row", {}, h("div.grow", {}, h("b", { style: { fontSize: "18px" } }, "今天的复习都完成了 🎉"), h("div.small", { style: { opacity: .85 } }, `生词本共 ${s.total_cards} 个词，已掌握 ${s.mastered} 个`)),
-      h("a.btn", { href: "#/words/book" }, "生词本")));
+    hero.append(h("div.row", {}, h("div.grow", {}, h("b", { style: { fontSize: "18px" } }, "今天的复习都完成了 🎉"), h("div.small", { style: { opacity: .85 } }, `生词库共 ${s.total_cards} 个词，已掌握 ${s.mastered} 个`)),
+      h("a.btn", { href: "#/words/book" }, "生词库")));
   }
   page.append(hero);
 

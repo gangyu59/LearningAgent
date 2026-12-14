@@ -1,4 +1,4 @@
-/* 字典：词典（本地 605 词 + AI 查询）/ 生词本。 */
+/* 字典：词典（本地 605 词 + AI 查询）/ 生词库 / 熟词库。 */
 import { h, header, seg, spinner, empty, toast, iconBtn, ico, sheet } from "../ui.js";
 import { api, errBox } from "../api.js";
 import { settings, content, wordbook, cardFromEntry, LEVELS } from "../store.js";
@@ -6,7 +6,7 @@ import { icon } from "../icons.js";
 import { bindSpeak, say, stopAll, unlock, prefetch } from "../audio.js";
 import { showAnalyze } from "../analyze.js";
 
-const TABS = [["dict", "词典"], ["book", "生词本"]];
+const TABS = [["dict", "词典"], ["book", "生词库"], ["known", "熟词库"]];
 
 export async function mount(root, parts) {
   const tab = TABS.some(t => t[0] === parts[0]) ? parts[0] : "dict";
@@ -14,7 +14,7 @@ export async function mount(root, parts) {
   page.append(header("字典"), seg(TABS, tab, t => (location.hash = "#/words/" + t)), h("div", { style: { height: "14px" } }));
   const body = h("div"); page.append(body);
   const cleanups = [];
-  await ({ dict, book }[tab])(body, cleanups);
+  await ({ dict, book, known }[tab])(body, cleanups);
   return () => cleanups.forEach(f => f());
 }
 
@@ -68,13 +68,13 @@ async function dict(body) {
   drawChips(); draw();
 }
 
-/** 词条卡片：点开看例句、活用、联想；可朗读、加入生词本 */
+/** 词条卡片：点开看例句、活用、联想；可朗读、加入生词库 */
 function entryCard(e, ai) {
   const open = h("div", { hidden: true });
-  const addBtn = h("button.icon-btn", { title: "加入生词本", "aria-label": "加入生词本" });
+  const addBtn = h("button.icon-btn", { title: "加入生词库", "aria-label": "加入生词库" });
   const paintAdd = () => { const has = wordbook.has(e.word); addBtn.innerHTML = icon(has ? "check" : "plus"); addBtn.classList.toggle("fav-on", has); };
   paintAdd();
-  addBtn.onclick = async ev => { ev.stopPropagation(); if (wordbook.has(e.word)) return toast("已经在生词本里了"); try { await wordbook.add(cardFromEntry(e, ai ? "ai" : "dict")); paintAdd(); } catch (err) { toast(err.message); } };
+  addBtn.onclick = async ev => { ev.stopPropagation(); if (wordbook.has(e.word)) return toast("已经在生词库里了"); try { await wordbook.add(cardFromEntry(e, ai ? "ai" : "dict")); paintAdd(); } catch (err) { toast(err.message); } };
   const card = h("div.card.tap", { onclick: () => { open.hidden = !open.hidden; if (!open.hidden && !open.childElementCount) fillDetail(); } },
     h("div.row", {},
       h("div.grow", {}, h("div", { style: { display: "flex", alignItems: "baseline", gap: "8px", flexWrap: "wrap" } },
@@ -95,7 +95,37 @@ function entryCard(e, ai) {
   return card;
 }
 
-/* ═════════════ 生词本 ═════════════ */
+/* ═════════════ 熟词库 ═════════════ */
+async function known(body) {
+  const st = { q: "", items: [], shown: 100 };
+  const search = h("input", { type: "search", placeholder: "搜索熟词", oninput: () => { st.q = search.value.trim(); st.shown = 100; draw(); } });
+  const list = h("div.list");
+  body.append(h("p.muted.small", {}, "认识的词和从生词库删掉的词。挑生词时不再列出。"), h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "12px" } }), list);
+  async function load() {
+    list.textContent = ""; list.append(spinner());
+    try { st.items = (await api.get("api/vocab/known")).items; draw(); } catch (e) { list.textContent = ""; list.append(errBox(e, load)); }
+  }
+  function row(it) {
+    const out = h("button.btn.sm.ghost", { onclick: async () => {
+      out.disabled = true;
+      try { await api.post("api/vocab/known", { words: [it.word], known: false }); } catch (e) { out.disabled = false; return toast(e.message); }
+      st.items = st.items.filter(x => x !== it); draw();
+    } }, "移出");
+    return h("div.card", {}, h("div.row", {},
+      h("div.grow", {}, h("b.ja", { style: { fontSize: "18px" } }, it.word), it.kana && it.kana !== it.word ? h("span.muted", {}, "　" + it.kana) : null, it.meaning ? h("div.muted.small", {}, it.meaning) : null),
+      bindSpeak(iconBtn("speaker", "朗读", null), () => it.kana || it.word), out));
+  }
+  function draw() {
+    list.textContent = "";
+    const items = st.items.filter(it => (it.word + it.kana + it.meaning).includes(st.q));
+    if (!items.length) return list.append(st.q ? empty("🔎", "没有符合的词") : empty("✅", "熟词库是空的", "挑生词时点“认识了”的词会放到这里"));
+    list.append(h("div.faint.small", {}, `共 ${items.length} 个`), ...items.slice(0, st.shown).map(row));
+    if (items.length > st.shown) list.append(h("button.btn.block", { onclick: () => { st.shown += 100; draw(); } }, `显示更多（还有 ${items.length - st.shown} 个）`));
+  }
+  load();
+}
+
+/* ═════════════ 生词库 ═════════════ */
 async function book(body, cleanups) {
   const st = { filter: "all", q: "", items: [], total: 0, stats: null };
   const bar = h("div"), search = h("input", { type: "search", placeholder: "搜索生词", oninput: () => { st.q = search.value.trim(); reload(); } });
@@ -149,7 +179,7 @@ async function book(body, cleanups) {
     try { await api.del("api/cards/" + c.id); } catch (e) { return toast(e.message); }
     list.querySelector(`[data-id="${c.id}"]`)?.remove();
     st.items = st.items.filter(x => x.id !== c.id); st.total--;
-    toast(`已删除「${c.word}」`);
+    toast(`「${c.word}」已移入熟词库`);
     try { st.stats = await api.get("api/stats"); await wordbook.load(true); } catch { /* 下次刷新再同步 */ }
     drawBar();
     if (!st.items.length) reload();
@@ -180,7 +210,7 @@ async function book(body, cleanups) {
     playBtn.hidden = !st.items.length;
     list.textContent = "";
     if (!st.items.length) {
-      list.append(st.q || st.filter !== "all" ? empty("🔎", "没有符合的词") : empty("📒", "生词本是空的", "在词典里点 ＋ 添加，或从词库批量导入 N5 基础词", h("button.btn.primary", { onclick: openImport }, "导入 N5 词库")));
+      list.append(st.q || st.filter !== "all" ? empty("🔎", "没有符合的词") : empty("📒", "生词库是空的", "在词典里点 ＋ 添加，或从词库批量导入 N5 基础词", h("button.btn.primary", { onclick: openImport }, "导入 N5 词库")));
     } else st.items.forEach(c => list.append(cardRow(c)));
     more.textContent = "";
     if (st.items.length < st.total) more.append(h("button.btn.block", { onclick: loadMore }, `加载更多（${st.total - st.items.length}）`));
@@ -193,7 +223,7 @@ async function book(body, cleanups) {
       h("div.row", {}, h("div.grow", {}, h("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", flexWrap: "wrap" } }, h("b.ja", { style: { fontSize: "19px" } }, c.word),
         c.kana ? h("span.muted", {}, c.kana) : null, h("span.badge" + (nextTxt === "待复习" ? ".pink" : ""), {}, nextTxt)), h("div.muted", {}, c.meaning || "（没有释义）")),
         bindSpeak(iconBtn("speaker", "朗读", null), () => c.kana || c.word),
-        iconBtn("trash", "删除", ev => { ev.stopPropagation(); ev.currentTarget.disabled = true; removeCard(c); })),
+        iconBtn("trash", "删除（移入熟词库）", ev => { ev.stopPropagation(); ev.currentTarget.disabled = true; removeCard(c); })),
       c.example_ja ? h("div.card-ex.ja", {}, c.example_ja) : null,
       open);
     row.dataset.id = c.id;
@@ -226,7 +256,7 @@ async function book(body, cleanups) {
   async function openImport() {
     const all = await content("dictionary.json"); await wordbook.load(true);
     sheet("从词库导入", (b, close) => {
-      b.append(h("p.muted.small", { style: { marginBottom: "10px" } }, "把词典里的词按 JLPT 级别批量加入生词本（已有的词会跳过）。导入后每次复习 20 张一组，不会一下子压过来。"));
+      b.append(h("p.muted.small", { style: { marginBottom: "10px" } }, "把词典里的词按 JLPT 级别批量加入生词库（已有的词会跳过）。导入后每次复习 20 张一组，不会一下子压过来。"));
       LEVELS.forEach(lv => {
         const ws = all.filter(e => e.level === lv), fresh = ws.filter(e => !wordbook.has(e.word));
         const btn = h("button.btn.sm.primary", { disabled: !fresh.length, onclick: async () => {
@@ -234,7 +264,7 @@ async function book(body, cleanups) {
           try { const r = await api.post("api/cards/bulk", { cards: fresh.map(e => cardFromEntry(e, "import")) }); toast(`已导入 ${r.added} 个词`); close(); reload(); }
           catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "导入"; }
         } }, fresh.length ? "导入" : "已全部导入");
-        b.append(h("div.row", { style: { padding: "8px 0", borderBottom: "1px solid var(--line)" } }, h("b", { style: { width: "36px" } }, lv), h("div.grow.small.muted", {}, `${ws.length} 词，其中 ${fresh.length} 个还没在生词本`), btn));
+        b.append(h("div.row", { style: { padding: "8px 0", borderBottom: "1px solid var(--line)" } }, h("b", { style: { width: "36px" } }, lv), h("div.grow.small.muted", {}, `${ws.length} 词，其中 ${fresh.length} 个还没在生词库`), btn));
       });
     });
   }

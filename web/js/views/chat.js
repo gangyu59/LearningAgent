@@ -1,4 +1,4 @@
-/* 日语对话：选场景 → 语音/打字聊天 → 提示、纠错、点词解析 → 结束后 AI 复盘并把生词加入生词本。对话记录存服务端。 */
+/* 日语对话：选场景 → 语音/打字聊天 → 提示、纠错、点词解析 → 结束后 AI 复盘并把生词加入生词库。对话记录存服务端。 */
 import { h, iconBtn, toast, sheet, confirmBox, promptBox, spinner, sentences } from "../ui.js";
 import { api, errBox, LS } from "../api.js";
 import { settings, wordbook, LEVELS } from "../store.js";
@@ -34,7 +34,7 @@ export async function mount(root) {
   const toggle = (label, on, change) => { const c = h("input", { type: "checkbox" }); c.checked = on; c.addEventListener("change", () => change(c.checked)); return h("label.check.mini", {}, c, label); };
   const zhToggle = toggle("翻译", settings.bool("open_zh"), on => { settings.set("open_zh", on ? "1" : "0"); refreshAll(); annotate(); });
   const romaToggle = toggle("罗马音", S.roma, on => { S.roma = on; LS.set("chat_romaji", on ? "1" : "0"); refreshAll(); annotate(); });
-  const vocabBtn = h("button.btn.sm", { title: "列出对话里生词本还没有的词", onclick: () => { setAuto(false); stopSpeaking(); showVocab({ scenario: S.scenario, sessionId: S.id }); } }, "📝 挑生词");
+  const vocabBtn = h("button.btn.sm", { title: "挑出对话里要记的词", onclick: () => { setAuto(false); stopSpeaking(); showVocab({ scenario: S.scenario, sessionId: S.id }); } }, "📝 挑生词");
   const avatarToggle = toggle("数字人", LS.get("chat_avatar", "0") === "1", on => { LS.set("chat_avatar", on ? "1" : "0"); showAvatar(); });
   const tools = h("div.chat-tools", {}, autoBtn, playBtn, vocabBtn, zhToggle, romaToggle, avatarToggle);
   const stage = h("div.avatar-stage", { hidden: true });
@@ -502,7 +502,7 @@ export async function mount(root) {
         addAll.disabled = true;
         try { const r = await api.post("api/cards/bulk", { cards: d.words.map(w => ({ word: w.w, kana: w.r && w.r !== w.w ? w.r : "", meaning: w.m || "", source: "chat", ...exampleOf(w, messages) })) }); await wordbook.load(true); toast(`已加入 ${r.added} 个词`); addAll.textContent = "已加入"; }
         catch (e) { toast(e.message); addAll.disabled = false; }
-      } }, "全部加入生词本");
+      } }, "全部加入生词库");
       out.append(h("div.row", {}, h("h2.sec.grow", {}, "值得记的词"), addAll), ...d.words.map(w => h("div.row", { style: { padding: "4px 0" } }, h("b", {}, w.w), h("span.muted", {}, w.r && w.r !== w.w ? w.r : ""), h("span.grow", { style: { textAlign: "right" } }, w.m))));
     }
     if (d.next) out.append(h("h2.sec", {}, "下次可以练"), h("div", {}, d.next));

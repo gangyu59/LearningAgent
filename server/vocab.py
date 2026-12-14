@@ -30,8 +30,9 @@ LEMMA = {"いただける": "いただく"}
 READING_FIX = {"あづける": "あずける"}
 
 _KATA = re.compile(r"^[ァ-ヶー]+$")
+_KANJI = re.compile(r"[一-龠々]")
 _JA = re.compile(r"[ぁ-んァ-ヶ一-龠々]")
-_NOUN_OK = ("一般", "サ変接続", "形容動詞語幹", "副詞可能", "ナイ形容詞語幹")
+_NOUN_OK = ("一般", "サ変接続", "形容動詞語幹", "副詞可能", "ナイ形容詞語幹", "代名詞", "固有名詞")
 
 
 def hira(s: str) -> str:
@@ -57,10 +58,10 @@ def tokenizer():
 def _useful(pos: list) -> bool:
     major, sub = pos[0], pos[1] if len(pos) > 1 else ""
     if major == "名詞":
-        return sub in _NOUN_OK          # 排除代词、数词、固有名词（人名地名）、接尾、非自立
+        return sub in _NOUN_OK          # 排除数词、接尾、非自立
     if major in ("動詞", "形容詞"):
         return sub == "自立"
-    return major == "副詞"
+    return major in ("副詞", "接続詞", "連体詞", "感動詞")
 
 
 @lru_cache(maxsize=20000)
@@ -71,8 +72,8 @@ def words_in(sentence: str) -> tuple:
         pos = t.part_of_speech.split(",")
         base = t.base_form if t.base_form and t.base_form != "*" else t.surface
         base = LEMMA.get(base, base)
-        # 分词库不认识的假名碎片（多半是语音识别的错字）不算词；不认识的片假名词保留
-        if str(getattr(t, "node_type", "")) == "UNKNOWN" and not _KATA.match(t.surface):
+        # 分词库不认识的假名碎片（多半是语音识别的错字）不算词；不认识的片假名词、汉字词（試着）保留
+        if str(getattr(t, "node_type", "")) == "UNKNOWN" and not (_KATA.match(t.surface) or _KANJI.search(t.surface)):
             prev_kata = False
             continue
         kata = pos[0] == "名詞" and bool(_KATA.match(t.surface))
@@ -132,8 +133,10 @@ def glossary(c) -> dict:
     return out
 
 
-def extract(sessions: list, have: set, known: set, gloss: dict) -> list:
-    """sessions 按时间从早到晚；返回生词本里没有的词。have = 生词本里的词和假名，known = 标过“认识了”的词。"""
+def extract(sessions: list, have: dict, known: set, gloss: dict) -> list:
+    """sessions 按时间从早到晚；返回里面值得学的词。have = 生词库里的词和假名 → 是否复习过，known = 标过“认识了”的词。
+
+    已在生词库的词也返回（book = "unseen" 没复习过 / "reviewed"），否则界面上看起来像是漏掉了。"""
     found = {}
     for s in sessions:
         for m in s:
@@ -141,20 +144,19 @@ def extract(sessions: list, have: set, known: set, gloss: dict) -> list:
             zh = sentences(m.get("zh", ""))
             for i, line in enumerate(lines):
                 for word, pos in words_in(line):
-                    if word in have:
-                        continue
                     # 假名写法并到词典里的写法上，免得“たべる”和“食べる”各算一个
                     if all("ぁ" <= ch <= "ゖ" or ch == "ー" for ch in word):
-                        word = by_kana().get(word, word)
-                    if word in have:
-                        continue
+                        if word not in have:
+                            word = by_kana().get(word, word)
                     it = found.get(word)
                     if it:
                         it["count"] += 1
                         continue
                     g = gloss.get(word, {})
                     kana = g.get("kana") or reading(word)
+                    seen = have.get(word)
                     found[word] = {
+                        "book": "" if seen is None else "reviewed" if seen else "unseen",
                         "word": word, "kana": "" if kana == word else kana, "pos": pos,
                         "level": g.get("level") or ("N5" if word in BASIC or kana in BASIC else ""), "meaning": g.get("meaning", ""),
                         "count": 1, "known": word in known, "example_ja": line[:300],

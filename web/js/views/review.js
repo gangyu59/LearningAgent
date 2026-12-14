@@ -41,7 +41,7 @@ export async function mount(root) {
       if (shown) return; shown = true;
       front.append(
         c.kana && c.kana !== c.word ? h("div.k", {}, c.kana) : null, c.romaji ? h("div.rm", {}, c.romaji) : null,
-        h("div.mean", {}, c.meaning || "（没有释义，可在生词本里补充）"),
+        h("div.mean", {}, c.meaning || "（没有释义，可在生词库里补充）"),
         c.example_ja ? h("div.exm", { style: { cursor: "pointer" }, onclick: () => showAnalyze(c.example_ja) }, h("div.ja", { style: { fontWeight: 600 } }, c.example_ja), c.example_zh ? h("div.muted.small", {}, c.example_zh) : null) : null,
         c.note ? h("div.muted.small", {}, c.note) : null);
       answerBtn.hidden = true; grades.hidden = false;

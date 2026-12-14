@@ -1,4 +1,4 @@
-/* 句子解析弹层：逐词读音/释义、整句翻译、语法点；点词可加入生词本。可从任何地方调用。 */
+/* 句子解析弹层：逐词读音/释义、整句翻译、语法点；点词可加入生词库。可从任何地方调用。 */
 import { h, sheet, spinner, iconBtn, sentences, toast } from "./ui.js";
 import { api, errBox } from "./api.js";
 import { wordbook } from "./store.js";
@@ -16,7 +16,7 @@ export function showAnalyze(text) {
     const run = async () => {
       out.textContent = ""; out.append(spinner("AI 正在拆解…"));
       try {
-        const [d] = await Promise.all([api.post("api/ai/analyze", { text }), wordbook.load().catch(() => {})]);   // 先知道哪些词已经在生词本里
+        const [d] = await Promise.all([api.post("api/ai/analyze", { text }), wordbook.load().catch(() => {})]);   // 先知道哪些词已经在生词库里
         fill(out, text, d);
       }
       catch (e) { out.textContent = ""; out.append(errBox(e, run)); }
@@ -64,7 +64,7 @@ function fill(out, text, d) {
       el.classList.toggle("selected", on); el.setAttribute("aria-pressed", String(on));
       el.classList.toggle("added", wordbook.has(word));
     });
-    save.textContent = saving ? "保存中…" : picked.size ? `加入生词本（${picked.size}）` : "先点选要保存的词";
+    save.textContent = saving ? "保存中…" : picked.size ? `加入生词库（${picked.size}）` : "先点选要保存的词";
     save.disabled = saving || !picked.size;
     clearBtn.hidden = !picked.size; clearBtn.disabled = saving;
   }
@@ -80,7 +80,7 @@ function fill(out, text, d) {
     detail.hidden = false; detail.textContent = "";
     detail.append(h("div.row", {},
       h("div.grow", {}, h("b", { style: { fontSize: "18px" } }, word), t.base && t.base !== t.s ? h("span.faint.small", {}, "  （原形，句中：" + t.s + "）") : null,
-        has ? h("span.badge.ok", { style: { marginLeft: "8px" } }, "已在生词本") : null,
+        has ? h("span.badge.ok", { style: { marginLeft: "8px" } }, "已在生词库") : null,
         h("div.muted.small", {}, [t.r, t.p].filter(Boolean).join(" · ")), h("div", {}, t.m || "")),
       bindSpeak(iconBtn("speaker", "朗读", null), () => word)),
       h("div.faint.small", { style: { marginTop: "6px" } }, "例句：" + context.example_ja));
@@ -91,7 +91,7 @@ function fill(out, text, d) {
     let n = 0;
     try {
       for (const [word, card] of [...picked]) { await wordbook.add(card, true); picked.delete(word); n++; }
-      toast(`已加入生词本 ${n} 个词`);
+      toast(`已加入生词库 ${n} 个词`);
     } catch (e) { toast(`已加入 ${n} 个，其余保存失败：${e.message}`); }   // 没存上的词保持选中，可直接重试
     saving = false; paint();
   }

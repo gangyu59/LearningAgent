@@ -1,4 +1,4 @@
-/* 全局状态：设置（存服务端 SQLite，本机留一份兜底）、静态内容加载、生词本词集、等级映射。 */
+/* 全局状态：设置（存服务端 SQLite，本机留一份兜底）、静态内容加载、生词库词集、等级映射。 */
 import { api, LS } from "./api.js";
 import { toast } from "./ui.js";
 
@@ -37,7 +37,7 @@ export function content(path) {
   return cache.get(path);
 }
 
-/* ───── 生词本词集（用来给“加入生词本”按钮显示状态）───── */
+/* ───── 生词库词集（用来给“加入生词库”按钮显示状态）───── */
 let words = null;
 export const wordbook = {
   async load(force) {
@@ -48,7 +48,7 @@ export const wordbook = {
   async add(card, quiet) {
     const r = await api.post("api/cards", card);
     (words ||= new Set()).add(card.word);
-    if (!quiet) toast(r.created ? `已加入生词本：${card.word}` : `「${card.word}」已在生词本里`);
+    if (!quiet) toast(r.created ? `已加入生词库：${card.word}` : `「${card.word}」已在生词库里`);
     return r;
   },
 };

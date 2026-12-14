@@ -99,9 +99,25 @@ def _upsert(c, x: CardIn) -> bool:
             c.execute("UPDATE cards SET " + ",".join(f"{k}=?" for k in fill) + " WHERE id=?", (*fill.values(), row["id"]))
         return False
     t = db.now()
+    c.execute("UPDATE known_words SET known=0, ts=? WHERE word=? AND known=1", (t, d["word"]))     # 两库互斥
     c.execute("INSERT INTO cards(word,kana,romaji,meaning,pos,example_ja,example_zh,note,source,created_at,due) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
               (d["word"], d["kana"], d["romaji"], d["meaning"], d["pos"], d["example_ja"], d["example_zh"], d["note"], d["source"], t, t))
     return True
+
+
+def remove_card(c, word: str):
+    """从生词库拿掉一个词（连同复习记录），并记下删除，免得双机同步又带回来。"""
+    for r in c.execute("SELECT id FROM cards WHERE word=?", (word,)).fetchall():
+        db.tombstone(c, "card", word)
+        c.execute("DELETE FROM reviews WHERE card_id=?", (r["id"],))
+        c.execute("DELETE FROM cards WHERE id=?", (r["id"],))
+
+
+def mark_known(c, word: str, known: bool = True):
+    """放进 / 移出熟词库。进熟词库的词同时离开生词库。"""
+    c.execute("INSERT OR REPLACE INTO known_words(word,known,ts) VALUES(?,?,?)", (word, int(known), db.now()))
+    if known:
+        remove_card(c, word)
 
 
 def _card(c, cid: int) -> dict:
@@ -153,7 +169,8 @@ def add_card(body: CardIn):
 @router.post("/cards/bulk")
 def add_cards(body: CardsBulk):
     with db.conn() as c:
-        n = sum(1 for x in body.cards if _upsert(c, x))
+        known = {r[0] for r in c.execute("SELECT word FROM known_words WHERE known=1")}     # 批量导入不把熟词带回来
+        n = sum(1 for x in body.cards if x.word.strip() not in known and _upsert(c, x))
     return {"added": n, "skipped": len(body.cards) - n}
 
 
@@ -177,9 +194,7 @@ def del_card(cid: int):
     with db.conn() as c:
         r = c.execute("SELECT word FROM cards WHERE id=?", (cid,)).fetchone()
         if r:
-            db.tombstone(c, "card", r["word"])
-        c.execute("DELETE FROM reviews WHERE card_id=?", (cid,))
-        c.execute("DELETE FROM cards WHERE id=?", (cid,))
+            mark_known(c, r["word"])     # 从生词库删掉 = 认识了
     return {"ok": True}
 
 
