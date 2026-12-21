@@ -269,3 +269,7 @@ label.check.mini input { width: 16px; height: 16px; }
 .play-btn.on, .auto-btn.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 .me .bubble .zh { color: color-mix(in srgb, var(--brand-ink) 82%, transparent); border-top-color: color-mix(in srgb, var(--brand-ink) 30%, transparent); }
 .me .acts .icon-btn.on { background: rgba(255,255,255,.22); color: var(--brand-ink); }
+.w-ro { display: none; }
+.show-ro .w-ro { display: block; }
+.hide-zh .w-zh { visibility: hidden; }
+.hide-zh .card.tap:active .w-zh, .hide-zh .w-zh:hover { visibility: visible; }

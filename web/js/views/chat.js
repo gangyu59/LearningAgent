@@ -177,7 +177,7 @@ export async function mount(root) {
     draw();
     api.get("api/chat/scenes").then(r => { counts = new Map(r.items.map(x => [x.scenario, x.n])); draw(); }).catch(() => {});
     msgs.append(h("div.stack", { style: { maxWidth: "520px", margin: "0 auto", width: "100%", paddingTop: "8px" } },
-      h("div", { style: { textAlign: "center" } }, h("div", { style: { width: "64px", height: "64px", borderRadius: "50%", background: "var(--sakura-soft)", color: "var(--sakura)", display: "grid", placeItems: "center", margin: "0 auto 10px", fontSize: "30px", fontWeight: 800 } }, "さ"),
+      h("div", { style: { textAlign: "center" } }, h("img", { src: "img/sakura.svg", alt: "さくら", style: { width: "72px", height: "72px", borderRadius: "50%", display: "block", margin: "0 auto 10px" } }),
         h("h1", { style: { fontSize: "21px" } }, "和さくら聊日语"), h("p.muted.small", {}, "选一个场景。可以说话，也可以打字；不会说就点“给我一个提示”。")),
       grid, custom, history,
       h("div.sticky-cta", {}, h("button.btn.primary.lg.block", { onclick: () => begin(chosen()) }, "开始对话"))));

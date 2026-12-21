@@ -39,6 +39,11 @@ async function route() {
   }
 }
 window.addEventListener("hashchange", route);
+// 点已在当前页的底部标签（如对话页里点「对话」）：哈希不变不会触发路由，这里手动回到该标签的入口页
+nav.addEventListener("click", e => {
+  const a = e.target.closest("a[data-tab]");
+  if (a && a.getAttribute("href") === location.hash) { e.preventDefault(); route(); }
+});
 
 /* 学习时长：页面可见时每 30 秒记一次 */
 setInterval(() => { if (!document.hidden) api.post("api/activity", { seconds: 30 }).catch(() => {}); }, 30000);

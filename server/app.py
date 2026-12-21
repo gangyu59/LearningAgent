@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ACCESS_CODE = os.environ.get("JC_ACCESS_CODE", "")  # 设了就要求 /api/* 带口令（ngrok 暴露公网时务必设置）
 WEB = ROOT / "web"  # 只有这个目录对外提供静态文件，源码、数据库、虚拟环境都不在里面
 MAX_PCM = 16000 * 2 * 60
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 STARTED = time.monotonic()
 
 app = FastAPI(title="LearningAgent")

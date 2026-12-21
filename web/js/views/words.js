@@ -1,6 +1,7 @@
 /* 字典：词典（本地 605 词 + AI 查询）/ 生词库 / 熟词库。 */
 import { h, header, seg, spinner, empty, toast, iconBtn, ico, sheet } from "../ui.js";
-import { api, errBox } from "../api.js";
+import { api, errBox, LS } from "../api.js";
+import { toRomaji } from "../romaji.js";
 import { settings, content, wordbook, cardFromEntry, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
 import { bindSpeak, say, stopAll, unlock, prefetch } from "../audio.js";
@@ -95,15 +96,46 @@ function entryCard(e, ai) {
   return card;
 }
 
+/* 生词库 / 熟词库共用：翻译、罗马音开关（记住选择，用于遮住答案自测） */
+function viewToggles(list) {
+  const st = { zh: LS.get("words_zh", "1") === "1", ro: LS.get("words_ro", "0") === "1" };
+  const apply = () => { list.classList.toggle("hide-zh", !st.zh); list.classList.toggle("show-ro", st.ro); };
+  const chip = (label, key, lsKey) => { const b = h("button.chip", { onclick: () => { st[key] = !st[key]; LS.set(lsKey, st[key] ? "1" : "0"); b.classList.toggle("on", st[key]); apply(); } }, label); b.classList.toggle("on", st[key]); return b; };
+  apply();
+  return h("div.chips", { style: { margin: "10px 0" } }, chip("翻译", "zh", "words_zh"), chip("罗马音", "ro", "words_ro"));
+}
+const readingCache = new Map();
+/* 没有假名的词（朝、時間…）向后端取读音，再转罗马音 */
+async function fillReadings(items) {
+  const need = [...new Set(items.filter(it => !it.kana && !toRomaji(it.word) && !readingCache.has(it.word)).map(it => it.word))];
+  for (let i = 0; i < need.length; i += 200) {
+    try { Object.entries((await api.post("api/vocab/readings", { words: need.slice(i, i + 200) })).readings).forEach(([w, k]) => readingCache.set(w, k)); }
+    catch { break; }
+  }
+}
+/* 没有释义的词：让 AI 补一次（后端缓存），补完重画 */
+async function fillMeanings(items) {
+  const need = items.filter(it => !it.meaning).map(it => it.word);
+  if (!need.length) return false;
+  try {
+    const g = (await api.post("api/vocab/gloss", { words: need })).items;
+    let any = false;
+    items.forEach(it => { const v = g[it.word]; if (v && !it.meaning) { it.meaning = v.meaning; if (!it.kana && v.kana && v.kana !== it.word) it.kana = v.kana; any = true; } });
+    return any;
+  } catch { return false; }
+}
+const romaOf = it => toRomaji(it.kana || it.word) || toRomaji(readingCache.get(it.word) || "");
+const roSpan = it => { const r = romaOf(it); return r ? h("div.faint.small.w-ro", {}, r) : null; };
+
 /* ═════════════ 熟词库 ═════════════ */
 async function known(body) {
   const st = { q: "", items: [], shown: 100 };
   const search = h("input", { type: "search", placeholder: "搜索熟词", oninput: () => { st.q = search.value.trim(); st.shown = 100; draw(); } });
   const list = h("div.list");
-  body.append(h("p.muted.small", {}, "认识的词和从生词库删掉的词。挑生词时不再列出。"), h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "12px" } }), list);
+  body.append(h("p.muted.small", {}, "认识的词和从生词库删掉的词。挑生词时不再列出。"), h("div.search", {}, h("span", { html: icon("search") }), search), viewToggles(list), list);
   async function load() {
     list.textContent = ""; list.append(spinner());
-    try { st.items = (await api.get("api/vocab/known")).items; draw(); } catch (e) { list.textContent = ""; list.append(errBox(e, load)); }
+    try { st.items = (await api.get("api/vocab/known")).items; await fillReadings(st.items); draw(); if (await fillMeanings(st.items)) draw(); } catch (e) { list.textContent = ""; list.append(errBox(e, load)); }
   }
   function row(it) {
     const out = h("button.btn.sm.ghost", { onclick: async () => {
@@ -112,7 +144,7 @@ async function known(body) {
       st.items = st.items.filter(x => x !== it); draw();
     } }, "移出");
     return h("div.card", {}, h("div.row", {},
-      h("div.grow", {}, h("b.ja", { style: { fontSize: "18px" } }, it.word), it.kana && it.kana !== it.word ? h("span.muted", {}, "　" + it.kana) : null, it.meaning ? h("div.muted.small", {}, it.meaning) : null),
+      h("div.grow", {}, h("b.ja", { style: { fontSize: "18px" } }, it.word), it.kana && it.kana !== it.word ? h("span.muted", {}, "　" + it.kana) : null, roSpan(it), it.meaning ? h("div.muted.small.w-zh", {}, it.meaning) : null),
       bindSpeak(iconBtn("speaker", "朗读", null), () => it.kana || it.word), out));
   }
   function draw() {
@@ -190,12 +222,12 @@ async function book(body, cleanups) {
     list.textContent = ""; list.append(spinner());
     try {
       const [r, s] = await Promise.all([api.get(`api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=50`), api.get("api/stats")]);
-      st.items = r.items; st.total = r.total; st.stats = s; await wordbook.load(true); draw();
+      st.items = r.items; st.total = r.total; st.stats = s; await wordbook.load(true); await fillReadings(st.items); draw();
     } catch (e) { list.textContent = ""; list.append(errBox(e, reload)); }
   }
   async function loadMore() {
     const r = await api.get(`api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=50&offset=${st.items.length}`);
-    st.items.push(...r.items); draw();
+    st.items.push(...r.items); await fillReadings(r.items); draw();
   }
   function drawBar() {
     const s = st.stats;
@@ -221,14 +253,14 @@ async function book(body, cleanups) {
     const nextTxt = c.reps === 0 && c.lapses === 0 ? "新词" : c.due <= Date.now() / 1000 ? "待复习" : `${Math.max(1, Math.round((c.due - Date.now() / 1000) / 86400))} 天后`;
     const row = h("div.card.tap", { onclick: () => { open.hidden = !open.hidden; } },
       h("div.row", {}, h("div.grow", {}, h("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", flexWrap: "wrap" } }, h("b.ja", { style: { fontSize: "19px" } }, c.word),
-        c.kana ? h("span.muted", {}, c.kana) : null, h("span.badge" + (nextTxt === "待复习" ? ".pink" : ""), {}, nextTxt)), h("div.muted", {}, c.meaning || "（没有释义）")),
+        c.kana ? h("span.muted", {}, c.kana) : null, h("span.badge" + (nextTxt === "待复习" ? ".pink" : ""), {}, nextTxt)), roSpan(c), h("div.muted.w-zh", {}, c.meaning || "（没有释义）")),
         bindSpeak(iconBtn("speaker", "朗读", null), () => c.kana || c.word),
         iconBtn("trash", "删除（移入熟词库）", ev => { ev.stopPropagation(); ev.currentTarget.disabled = true; removeCard(c); })),
       c.example_ja ? h("div.card-ex.ja", {}, c.example_ja) : null,
       open);
     row.dataset.id = c.id;
     open.append(
-      c.example_ja ? h("div.ex", {}, bindSpeak(iconBtn("speaker", "朗读", null), () => c.example_ja), h("div.grow", {}, h("div.ja-t", {}, c.example_ja), c.example_zh ? h("div.zh", {}, c.example_zh) : null)) : null,
+      c.example_ja ? h("div.ex", {}, bindSpeak(iconBtn("speaker", "朗读", null), () => c.example_ja), h("div.grow", {}, h("div.ja-t", {}, c.example_ja), c.example_zh ? h("div.zh.w-zh", {}, c.example_zh) : null)) : null,
       c.note ? h("div.note-box", {}, c.note) : null,
       h("div.row.small.faint", { style: { marginTop: "8px" } }, h("span.grow", {}, `${new Date(c.created_at * 1000).toLocaleDateString("zh-CN")} 加入 · 复习 ${c.reps} 次 · 忘记 ${c.lapses} 次` + (c.source ? " · 来源：" + ({ dict: "词典", chat: "对话", writing: "故事/文章", analyze: "句子解析", translate: "翻译", ai: "AI 查词", import: "词库导入", manual: "手动" }[c.source] || c.source) : ""))));
     return row;
@@ -269,6 +301,6 @@ async function book(body, cleanups) {
     });
   }
 
-  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, h("div", { style: { height: "10px" } }), playBtn, list, more);
+  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, viewToggles(list), playBtn, list, more);
   await reload();
 }

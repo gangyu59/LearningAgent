@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs><clipPath id="c"><circle cx="64" cy="64" r="64"/></clipPath></defs>
+<g clip-path="url(#c)">
+<rect width="128" height="128" fill="#fbe3ec"/>
+<circle cx="22" cy="30" r="3" fill="#f6b9cf"/><circle cx="108" cy="22" r="4" fill="#f6b9cf"/><circle cx="100" cy="58" r="2.5" fill="#f6b9cf"/>
+<!-- back hair -->
+<path d="M26 66C22 30 44 12 64 12s42 18 38 54c-1 18 4 34 8 46H18c4-12 9-28 8-46z" fill="#4a2f3d"/>
+<!-- twin tails -->
+<ellipse cx="20" cy="78" rx="11" ry="26" fill="#4a2f3d"/><ellipse cx="108" cy="78" rx="11" ry="26" fill="#4a2f3d"/>
+<!-- body -->
+<path d="M28 128c2-20 16-26 36-26s34 6 36 26z" fill="#fff"/>
+<path d="M52 102l12 12 12-12" fill="#e0527f"/><path d="M50 102c4 6 9 9 14 9s10-3 14-9" fill="none" stroke="#2f3b66" stroke-width="3"/>
+<path d="M54 98h20v8c-6 5-14 5-20 0z" fill="#fbd9c4"/>
+<!-- face -->
+<ellipse cx="64" cy="64" rx="30" ry="33" fill="#ffe3d0"/>
+<!-- bangs -->
+<path d="M32 62C30 34 48 22 64 22s34 12 32 40c-6-14-12-22-22-26-4 10-18 20-42 26z" fill="#4a2f3d"/>
+<path d="M44 34c8-8 22-10 34-4" fill="none" stroke="#6b4658" stroke-width="3" stroke-linecap="round"/>
+<!-- eyes -->
+<g>
+<ellipse cx="50" cy="68" rx="7" ry="9" fill="#fff"/><ellipse cx="78" cy="68" rx="7" ry="9" fill="#fff"/>
+<ellipse cx="50.5" cy="69" rx="5.5" ry="7.5" fill="#c2456f"/><ellipse cx="77.5" cy="69" rx="5.5" ry="7.5" fill="#c2456f"/>
+<ellipse cx="50.5" cy="70" rx="3" ry="4.5" fill="#3a1b2b"/><ellipse cx="77.5" cy="70" rx="3" ry="4.5" fill="#3a1b2b"/>
+<circle cx="48.5" cy="66" r="2.2" fill="#fff"/><circle cx="75.5" cy="66" r="2.2" fill="#fff"/>
+<path d="M42 62c4-4 12-4 16 0M70 62c4-4 12-4 16 0" fill="none" stroke="#3a1b2b" stroke-width="2.5" stroke-linecap="round"/>
+</g>
+<!-- blush, nose, mouth -->
+<ellipse cx="42" cy="80" rx="5" ry="3" fill="#ffadb8" opacity=".6"/><ellipse cx="86" cy="80" rx="5" ry="3" fill="#ffadb8" opacity=".6"/>
+<path d="M64 76v3" stroke="#e5a58f" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M57 84c4 5 10 5 14 0z" fill="#d9577a"/>
+<!-- ribbons -->
+<g fill="#e0527f"><path d="M30 34l-12-6v14z"/><path d="M30 34l10-8-2 16z"/><circle cx="30" cy="34" r="3.5"/>
+<path d="M98 34l12-6v14z"/><path d="M98 34l-10-8 2 16z"/><circle cx="98" cy="34" r="3.5"/></g>
+</g></svg>

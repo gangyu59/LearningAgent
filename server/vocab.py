@@ -129,6 +129,13 @@ def glossary(c) -> dict:
                     out.setdefault(w, {"kana": "", "level": "", "meaning": t["m"]})
         except (ValueError, AttributeError, TypeError):
             continue
+    for r in c.execute("SELECT key, value FROM ai_cache WHERE key LIKE 'gloss:%'"):
+        try:
+            v = json.loads(r[1])
+            if v.get("meaning"):
+                out[r[0][6:]] = {"kana": v.get("kana", ""), "level": "", "meaning": v["meaning"]}
+        except (ValueError, AttributeError, TypeError):
+            continue
     out.update(dictionary())
     return out
 
