@@ -2,6 +2,7 @@
 import { api, ApiError } from "./api.js";
 import { settings } from "./store.js";
 import { jaOnly } from "./ui.js";
+import { icon } from "./icons.js";
 
 /* ───────── 录音 ───────── */
 function toPCM16(chunks, sr) {
@@ -61,7 +62,9 @@ export function unlock() {
   el.play().catch(() => {});
 }
 
-const st = { fallback: false, onFallback: null, cache: new Map(), cancel: null, gen: 0 };
+const st = { fallback: false, onFallback: null, cache: new Map(), cancel: null, gen: 0, synth: false };
+let held = null;                  // 正在暂停的连续播放：此时取回来的音频先不出声
+const interrupts = new Set();     // stopAll 时通知连续播放器：它被打断了
 export const onFallback = fn => { st.onFallback = fn; };
 export const FEMALE = "ja-JP-NanamiNeural", MALE = "ja-JP-KeitaNeural";
 const prefs = () => ({ voice: settings.get("voice"), rate: +settings.get("rate") || 0 });
@@ -90,7 +93,7 @@ function playBlob(blob) {
     el.onended = () => finish(resolve);
     el.onerror = () => finish(() => reject(new Error("播放失败")));
     el.src = u;
-    el.play().catch(err => finish(() => reject(err)));
+    if (!held) el.play().catch(err => finish(() => reject(err)));
     st.cancel = () => finish(resolve);
   });
 }
@@ -101,8 +104,11 @@ function speakFallback(text, lang, rate) {
     u.lang = lang; u.rate = 1 + rate / 100;
     const v = speechSynthesis.getVoices().find(x => x.lang.replace("_", "-").startsWith(lang.slice(0, 2)));
     if (v) u.voice = v;
-    u.onend = u.onerror = () => resolve();
-    st.cancel = () => { speechSynthesis.cancel(); resolve(); };
+    if (held) { held.cut = true; return resolve(); }
+    const done = () => { st.synth = false; st.cancel = null; resolve(); };
+    u.onend = u.onerror = done;
+    st.cancel = () => { speechSynthesis.cancel(); done(); };
+    st.synth = true;
     speechSynthesis.speak(u);
   });
 }
@@ -133,10 +139,75 @@ export async function say(text, opts = {}) {
 }
 export function stopAll() {
   st.gen++;
+  held = null;
+  interrupts.forEach(fn => fn());
   emit(null);
   try { el.onended = el.onerror = null; el.pause(); } catch { /* */ }
   try { st.cancel?.(); } catch { /* */ }
   try { window.speechSynthesis?.cancel(); } catch { /* */ }
+}
+
+/**
+ * 连续播放，像录音机：播放键开始后变成红色「暂停」，再点从暂停处接着播，只有停止键才结束。
+ * 期间点了别的朗读按钮会自动暂停，继续时把被打断的那句从头读。
+ * play(async tape => { await tape.say(文字, 选项) … })；tape.say 返回 false 表示已停止。
+ */
+export function tapeDeck(btn, stopBtn, idle, onEnd) {
+  let tape = null;
+  const val = v => (typeof v === "function" ? v() : v);
+  const paint = () => {
+    btn.innerHTML = !tape ? idle : icon(tape.paused ? "play" : "pause") + (tape.paused ? " 继续" : " 暂停") + tape.note;
+    btn.classList.toggle("on", !!tape && !tape.paused);
+    stopBtn.hidden = !tape;
+  };
+  const interrupted = () => { if (tape) { tape.cut = true; tape.paused = true; paint(); } };
+  function stop(silence = true) {
+    const t = tape;
+    if (!t) return;
+    tape = null; interrupts.delete(interrupted); t.wake?.();
+    if (held === t) held = null;
+    paint(); onEnd?.();
+    if (silence) stopAll();
+  }
+  function toggle() {
+    const t = tape;
+    if (!t) return;
+    t.paused = !t.paused;
+    if (t.paused) {
+      held = t;
+      if (st.synth) { t.cut = true; st.cancel?.(); }   // 浏览器朗读的暂停不可靠：停掉，继续时重读这句
+      else el.pause();
+    } else {
+      held = null;
+      if (!t.cut && st.cancel && el.paused) el.play().catch(() => {});
+      t.wake?.();
+    }
+    paint();
+  }
+  function play(fn) {
+    stop(); unlock(); stopAll();
+    const t = tape = {
+      paused: false, cut: false, note: "", wake: null,
+      get live() { return tape === t; },
+      progress(i, n) { t.note = `（${i} / ${n}）`; paint(); },
+      async ready() { while (t.live && t.paused) await new Promise(r => (t.wake = r)); return t.live; },
+      async say(text, opts) {
+        for (;;) {
+          if (!await t.ready()) return false;
+          t.cut = false;
+          await say(val(text), val(opts));
+          if (!t.live) return false;
+          if (!t.cut) return true;
+        }
+      },
+    };
+    interrupts.add(interrupted);
+    paint();
+    Promise.resolve(fn(t)).then(() => t.ready()).catch(e => console.error(e)).finally(() => { if (t.live) stop(false); });
+  }
+  stopBtn.addEventListener("click", () => stop());
+  paint();
+  return { play, toggle, stop, get active() { return !!tape; } };
 }
 
 /** 按钮朗读：点一下播，再点停；播放时按钮加 .on */

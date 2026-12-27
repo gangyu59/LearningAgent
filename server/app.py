@@ -154,6 +154,17 @@ async def chat(body: ChatIn):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get("/precache.json")
+def precache():
+    """离线缓存清单：web/ 下除数字人大文件外的所有文件（给 sw.js 安装时用）。"""
+    out = []
+    for f in sorted(WEB.rglob("*")):
+        rel = f.relative_to(WEB).as_posix()
+        if f.is_file() and not f.name.startswith(".") and not rel.startswith("dh/vendor/") and rel != "sw.js":
+            out.append(rel)
+    return out
+
+
 app.include_router(data_router)
 app.include_router(ai_router)
 app.include_router(ext_router)

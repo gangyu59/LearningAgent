@@ -1,5 +1,6 @@
 /* 后端接口。访问口令（如服务端设置了）存在本机，遇到 401 自动询问一次。 */
 import { promptBox, toast } from "./ui.js";
+import { netState, isOffline } from "./offline.js";
 
 const LS = {
   get(k, d = "") { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
@@ -25,7 +26,12 @@ async function raw(path, opts = {}, retry = true) {
   if (code) headers["X-Access-Code"] = code;
   let res;
   try { res = await fetch(url(path), { ...opts, headers }); }
-  catch (e) { if (e.name === "AbortError") throw e; throw new ApiError("连不上服务器，请确认后端服务在运行", 0); }
+  catch (e) {
+    if (e.name === "AbortError") throw e;
+    if (!navigator.onLine) netState(true);
+    throw new ApiError(!navigator.onLine || isOffline() ? "现在是离线状态，这个功能需要联网" : "连不上服务器，请确认后端服务在运行", 0);
+  }
+  if ((opts.method || "GET") === "GET" && !path.includes("voice/tts")) netState(res.headers.get("x-offline-cache") === "1");
   if (res.status === 401 && retry) { LS.del("code"); await askCode(); return raw(path, opts, false); }
   if (!res.ok) {
     let msg = "请求失败 " + res.status;

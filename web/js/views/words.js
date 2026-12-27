@@ -4,7 +4,7 @@ import { api, errBox, LS } from "../api.js";
 import { toRomaji } from "../romaji.js";
 import { settings, content, wordbook, cardFromEntry, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
-import { bindSpeak, say, stopAll, unlock, prefetch } from "../audio.js";
+import { bindSpeak, tapeDeck, prefetch } from "../audio.js";
 import { showAnalyze } from "../analyze.js";
 
 const TABS = [["dict", "词典"], ["book", "生词库"], ["known", "熟词库"]];
@@ -165,47 +165,38 @@ async function book(body, cleanups) {
   const FILTERS = [["all", "全部"], ["due", "待复习"], ["new", "新词"], ["weak", "易错"], ["mastered", "已掌握"]];
 
   /* 一键朗读：当前筛选下的所有生词，按列表顺序读「单词 → 所在句子」 */
-  let playing = null;
-  const playBtn = h("button.btn.primary.block.play-all", { onclick: () => (playing ? stopPlay() : playAll()) }, "▶ 一键朗读");
-  function stopPlay(silence = true) {
-    if (!playing) return;
-    playing = null; playBtn.textContent = "▶ 一键朗读"; playBtn.classList.remove("on");
-    list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing"));
-    if (silence) stopAll();
-  }
+  const playBtn = h("button.btn.primary.lg.grow.tape"), stopBtn = h("button.btn.lg", {}, "⏹ 停止");
+  const deck = tapeDeck(playBtn, stopBtn, "▶ 一键朗读", () => list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing")));
+  const playRow = h("div.row.tape-row", {}, playBtn, stopBtn);
+  playBtn.onclick = () => (deck.active ? deck.toggle() : playAll());
   const query = offset => `api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=200&offset=${offset}`;
-  async function playAll() {
+  function playAll() {
     if (!st.items.length) return toast("没有可以朗读的生词");
-    unlock(); stopAll();
-    const run = playing = {};
-    playBtn.textContent = "■ 停止朗读"; playBtn.classList.add("on");
-    try {
-      while (st.items.length < st.total) {            // 还没加载的词先全部取回来
-        const r = await api.get(query(st.items.length));
-        if (playing !== run) return;
-        if (!r.items.length) break;
-        st.items.push(...r.items); st.total = r.total;
+    deck.play(async tape => {
+      try {
+        while (st.items.length < st.total) {          // 还没加载的词先全部取回来
+          const r = await api.get(query(st.items.length));
+          if (!tape.live) return;
+          if (!r.items.length) break;
+          st.items.push(...r.items); st.total = r.total;
+        }
+      } catch (e) { return toast(e.message); }
+      draw();
+      const queue = [...st.items];
+      for (let i = 0; i < queue.length; i++) {
+        if (!await tape.ready()) return;
+        const c = queue[i], find = () => list.querySelector(`[data-id="${c.id}"]`), row = find();
+        if (!row) continue;                            // 播放途中被删掉的词
+        list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing"));
+        row.classList.add("playing"); row.scrollIntoView({ block: "center", behavior: "smooth" });
+        tape.progress(i + 1, queue.length);
+        if (c.example_ja) prefetch(c.example_ja);
+        if (!await tape.say(() => (find() ? c.kana || c.word : ""))) return;
+        if (c.example_ja && !await tape.say(() => (find() ? c.example_ja : ""))) return;
       }
-    } catch (e) { toast(e.message); return stopPlay(); }
-    draw();
-    const queue = [...st.items];
-    for (let i = 0; i < queue.length; i++) {
-      if (playing !== run) return;
-      const c = queue[i], row = list.querySelector(`[data-id="${c.id}"]`);
-      if (!row) continue;                              // 播放途中被删掉的词
-      list.querySelectorAll(".playing").forEach(x => x.classList.remove("playing"));
-      row.classList.add("playing"); row.scrollIntoView({ block: "center", behavior: "smooth" });
-      playBtn.textContent = `■ 停止朗读（${i + 1} / ${queue.length}）`;
-      if (c.example_ja) prefetch(c.example_ja);
-      await say(c.kana || c.word);
-      if (playing !== run) return;
-      if (c.example_ja && row.isConnected) await say(c.example_ja);
-    }
-    if (playing === run) stopPlay(false);
+    });
   }
-  // 点单条朗读时结束整体朗读
-  list.addEventListener("click", e => { if (e.target.closest('[aria-label="朗读"]')) stopPlay(false); }, true);
-  cleanups.push(() => stopPlay());
+  cleanups.push(() => deck.stop());
 
   async function removeCard(c) {
     try { await api.del("api/cards/" + c.id); } catch (e) { return toast(e.message); }
@@ -218,7 +209,7 @@ async function book(body, cleanups) {
   }
 
   async function reload() {
-    stopPlay();
+    deck.stop();
     list.textContent = ""; list.append(spinner());
     try {
       const [r, s] = await Promise.all([api.get(`api/cards?filter=${st.filter}&q=${encodeURIComponent(st.q)}&limit=50`), api.get("api/stats")]);
@@ -239,7 +230,7 @@ async function book(body, cleanups) {
   function draw() {
     const s = st.stats;
     drawBar();
-    playBtn.hidden = !st.items.length;
+    playRow.hidden = !st.items.length;
     list.textContent = "";
     if (!st.items.length) {
       list.append(st.q || st.filter !== "all" ? empty("🔎", "没有符合的词") : empty("📒", "生词库是空的", "在词典里点 ＋ 添加，或从词库批量导入 N5 基础词", h("button.btn.primary", { onclick: openImport }, "导入 N5 词库")));
@@ -301,6 +292,6 @@ async function book(body, cleanups) {
     });
   }
 
-  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, viewToggles(list), playBtn, list, more);
+  body.append(h("div.search", {}, h("span", { html: icon("search") }), search), h("div", { style: { height: "10px" } }), bar, viewToggles(list), playRow, list, more);
   await reload();
 }

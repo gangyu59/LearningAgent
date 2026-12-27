@@ -181,8 +181,11 @@ textarea.compose { min-height: 180px; font-size: 17px; line-height: 1.7; }
 .vocab-head { gap: 6px; } .vocab-head b { font-size: 18px; }
 .vocab-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 6px; flex: none; }
 .pick-bar { position: sticky; bottom: -18px; margin: 10px -16px 0; padding: 10px 16px 18px; background: var(--surface); z-index: 2; }
-.play-all { position: sticky; top: 8px; z-index: 5; margin-bottom: 10px; box-shadow: var(--shadow); }
-.play-all.on { background: var(--bad); color: #fff; }
+/* 连续播放（录音机式）：播放中按钮变红，表示再点即暂停 */
+.tape-row { position: sticky; top: 8px; z-index: 5; margin-bottom: 12px; }
+.tape-row .btn { box-shadow: var(--shadow); }
+.avatar-stage.sticky:not([hidden]) ~ .tape-row { top: calc(max(30vh, 180px) + 8px); }
+.btn.tape.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 .card-ex { font-size: 14px; color: var(--ink2); margin-top: 4px; }
 .card.playing { outline: 3px solid var(--sakura); }
 
@@ -266,10 +269,13 @@ label.check.mini input { width: 16px; height: 16px; }
 .ring::before { content: ""; position: absolute; inset: 10px; border-radius: 50%; background: var(--surface); } .ring b { position: relative; font-size: 30px; }
 
 /* 自动对话按钮：运行中变红 */
-.play-btn.on, .auto-btn.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+.auto-btn.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 .me .bubble .zh { color: color-mix(in srgb, var(--brand-ink) 82%, transparent); border-top-color: color-mix(in srgb, var(--brand-ink) 30%, transparent); }
 .me .acts .icon-btn.on { background: rgba(255,255,255,.22); color: var(--brand-ink); }
 .w-ro { display: none; }
 .show-ro .w-ro { display: block; }
 .hide-zh .w-zh { visibility: hidden; }
 .hide-zh .card.tap:active .w-zh, .hide-zh .w-zh:hover { visibility: visible; }
+
+/* ───── 离线提示条 ───── */
+.offline-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; padding: calc(4px + env(safe-area-inset-top)) 12px 4px; background: #5b5f7a; color: #fff; font-size: 12px; text-align: center; }

@@ -4,6 +4,7 @@ import { h, clear, empty } from "./ui.js";
 import { api } from "./api.js";
 import { settings } from "./store.js";
 import { stopAll } from "./audio.js";
+import { initOffline, warm } from "./offline.js";
 
 const TABS = [["home", "首页", "home"], ["chat", "对话", "chat"], ["learn", "学习", "book"], ["translate", "翻译", "translate"], ["words", "字典", "search"]];
 const VIEWS = {
@@ -48,4 +49,5 @@ nav.addEventListener("click", e => {
 /* 学习时长：页面可见时每 30 秒记一次 */
 setInterval(() => { if (!document.hidden) api.post("api/activity", { seconds: 30 }).catch(() => {}); }, 30000);
 
-settings.load().finally(route);
+initOffline();
+settings.load().finally(() => { route(); warm(api); });

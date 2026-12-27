@@ -5,7 +5,7 @@ import { settings, content, GROUPS, groupOf, pending } from "../store.js";
 import { icon } from "../icons.js";
 import { render } from "../md.js";
 import { showAnalyze } from "../analyze.js";
-import { say, stopAll, bindSpeak, prefetch, onSpeech, FEMALE, MALE } from "../audio.js";
+import { stopAll, bindSpeak, tapeDeck, prefetch, onSpeech, FEMALE, MALE } from "../audio.js";
 import { createCast, genderOf } from "../avatar/index.js";
 import { showVocab } from "../vocab.js";
 import { writingPanel } from "./writing.js";
@@ -139,7 +139,7 @@ function dialogue(page, kind, item, cleanups) {
     if (reading && LS.get("chat_avatar") === "1") return who === "male" ? MALE : FEMALE;
     return !multi ? undefined : sp === speakers[0] ? FEMALE : sp === speakers[1] ? MALE : undefined;
   };
-  const st = { playing: false, token: 0, slow: false, hide: false, rm: false, tr: kind === "grammar", cur: -1 };
+  const st = { slow: false, hide: false, rm: false, tr: kind === "grammar", cur: -1 };
   const listEl = h("div.dlg");
   const rowEls = lines.map((l, i) => {
     const sp = bindSpeak(iconBtn("speaker", "朗读", null), () => l.text, () => ({ voice: voiceOf(l.speaker), rate: st.slow ? -25 : undefined }));
@@ -154,24 +154,23 @@ function dialogue(page, kind, item, cleanups) {
   });
   const toggle = (label, key, ic) => { const b = h("button.chip", { onclick: () => { st[key] = !st[key]; b.classList.toggle("on", st[key]); apply(); } }, label); b.classList.toggle("on", st[key]); return b; };
 
-  const playBtn = h("button.btn.primary", {});
-  const setPlay = () => { playBtn.innerHTML = icon(st.playing ? "pause" : "play") + (st.playing ? " 停止" : " 播放全部"); };
-  async function playAll() {
-    if (st.playing) { st.playing = false; st.token++; stopAll(); rowEls.forEach(r => r.classList.remove("now")); setPlay(); return; }
-    st.playing = true; const tk = ++st.token; setPlay();
-    for (let i = 0; i < lines.length && tk === st.token; i++) {
+  const playBtn = h("button.btn.primary.tape", {}), stopBtn = h("button.btn", {}, "⏹ 停止");
+  const deck = tapeDeck(playBtn, stopBtn, icon("play") + " 播放全部", () => rowEls.forEach(r => r.classList.remove("now")));
+  const rateNow = () => (st.slow ? -25 : undefined);
+  const playAll = () => deck.play(async tape => {
+    for (let i = 0; i < lines.length && tape.live; i++) {
+      if (!await tape.ready()) return;
       rowEls.forEach(r => r.classList.remove("now")); rowEls[i].classList.add("now");
       rowEls[i].scrollIntoView({ block: "center", behavior: "smooth" });
       if (i + 1 < lines.length) prefetch(lines[i + 1].text, voiceOf(lines[i + 1].speaker) ?? settings.get("voice"), st.slow ? -25 : +settings.get("rate"));
-      await say(lines[i].text, { voice: voiceOf(lines[i].speaker), rate: st.slow ? -25 : undefined });
-      if (tk === st.token && !st.hide) await new Promise(r => setTimeout(r, 250));
+      if (!await tape.say(lines[i].text, () => ({ voice: voiceOf(lines[i].speaker), rate: rateNow() }))) return;
+      if (!st.hide) await new Promise(r => setTimeout(r, 250));
     }
-    if (tk === st.token) { st.playing = false; rowEls.forEach(r => r.classList.remove("now")); setPlay(); }
-  }
-  playBtn.onclick = playAll; setPlay();
-  cleanups.push(() => { st.token++; st.playing = false; });
+  });
+  playBtn.onclick = () => (deck.active ? deck.toggle() : playAll());
+  cleanups.push(() => deck.stop());
 
-  const ctl = h("div.row.wrap", { style: { marginBottom: "12px" } }, playBtn,
+  const ctl = h("div.row.wrap", { style: { marginBottom: "12px" } },
     toggle("慢速", "slow"), audible && item.kind !== "own" ? toggle("先听后看", "hide") : null,
     lines.some(l => l.romaji) ? toggle("罗马音", "rm") : null, trs.some(Boolean) ? toggle("翻译", "tr") : null);
   // 只复制日语原文：同一段的句子接在一起，段落之间换行
@@ -181,7 +180,6 @@ function dialogue(page, kind, item, cleanups) {
     const stage = h("div.avatar-stage.sticky", { hidden: true });
     const whoBtn = h("button.btn.sm.avatar-who", { onclick: () => {
       who = who === "male" ? "female" : "male"; LS.set("read_avatar_who", who);
-      if (st.playing) playAll();   // 先停下，换完声音再重新播
       stopAll(); document.querySelectorAll(".sp-on").forEach(b => b.classList.remove("on", "sp-on"));
       draw();
     } });
@@ -204,7 +202,7 @@ function dialogue(page, kind, item, cleanups) {
     page.append(stage);
     draw();
   }
-  page.append(ctl, listEl);
+  page.append(h("div.row.tape-row", {}, playBtn, stopBtn), ctl, listEl);   // 播放键吸顶：滚到哪里都能随时暂停
   return lines.map((l, i) => (multi ? l.speaker + "：" : "") + l.text + (trs[i] ? `（${trs[i]}）` : "")).join("\n").slice(0, 2400);
 }
 

@@ -3,7 +3,7 @@ import { h, iconBtn, toast, sheet, confirmBox, promptBox, spinner, sentences } f
 import { api, errBox, LS } from "../api.js";
 import { settings, wordbook, LEVELS } from "../store.js";
 import { icon } from "../icons.js";
-import { Speaker, sentenceSplitter, startRecording, unlock, stopAll, bindSpeak, onFallback, onSpeech, prefetch, say, MALE, FEMALE } from "../audio.js";
+import { Speaker, sentenceSplitter, startRecording, unlock, stopAll, bindSpeak, onFallback, onSpeech, prefetch, tapeDeck, MALE, FEMALE } from "../audio.js";
 import { createCast, genderOf } from "../avatar/index.js";
 import { showAnalyze } from "../analyze.js";
 import { showVocab } from "../vocab.js";
@@ -12,7 +12,7 @@ const SCENES = [["🍜", "餐厅"], ["✈️", "机场"], ["🛍️", "购物"],
 
 export async function mount(root) {
   root.style.overflow = "hidden";
-  const S = { id: 0, scenario: "餐厅", messages: [], hint: null, busy: false, rec: null, speaker: null, abort: null, started: false, stt: true, dead: false, auto: false, replay: null, annotating: false, roma: LS.get("chat_romaji", "0") === "1", defaultVoice: FEMALE, viewing: null, text: false, name: "", startedAt: 0 };
+  const S = { id: 0, scenario: "餐厅", messages: [], hint: null, busy: false, rec: null, speaker: null, abort: null, started: false, stt: true, dead: false, auto: false, annotating: false, roma: LS.get("chat_romaji", "0") === "1", defaultVoice: FEMALE, viewing: null, text: false, name: "", startedAt: 0 };
   const wrap = h("div.chat-wrap");
   root.append(wrap);
 
@@ -30,13 +30,15 @@ export async function mount(root) {
   levelSel.value = settings.level();
   levelSel.addEventListener("change", () => { settings.set("level", levelSel.value); if (S.started) toast(`下一句回复起使用 ${levelSel.value} 难度`); });
   const autoBtn = h("button.btn.sm.auto-btn", { onclick: () => setAuto(!S.auto) }, "▶ 自动对话");
-  const playBtn = h("button.btn.sm.play-btn", { title: "用两种声音从第一句播放到最后一句", onclick: () => (S.replay ? stopReplay() : replayAll()) }, "🎧 完整对话");
+  const playBtn = h("button.btn.sm.tape", { title: "用两种声音从第一句播放到最后一句", onclick: () => (deck.active ? deck.toggle() : replayAll()) });
+  const stopBtn = h("button.btn.sm", {}, "⏹ 停止");
+  const deck = tapeDeck(playBtn, stopBtn, "🎧 完整对话", () => msgs.querySelectorAll(".playing").forEach(r => r.classList.remove("playing")));
   const toggle = (label, on, change) => { const c = h("input", { type: "checkbox" }); c.checked = on; c.addEventListener("change", () => change(c.checked)); return h("label.check.mini", {}, c, label); };
   const zhToggle = toggle("翻译", settings.bool("open_zh"), on => { settings.set("open_zh", on ? "1" : "0"); refreshAll(); annotate(); });
   const romaToggle = toggle("罗马音", S.roma, on => { S.roma = on; LS.set("chat_romaji", on ? "1" : "0"); refreshAll(); annotate(); });
   const vocabBtn = h("button.btn.sm", { title: "挑出对话里要记的词", onclick: () => { setAuto(false); stopSpeaking(); showVocab({ scenario: S.scenario, sessionId: S.id }); } }, "📝 挑生词");
   const avatarToggle = toggle("数字人", LS.get("chat_avatar", "0") === "1", on => { LS.set("chat_avatar", on ? "1" : "0"); showAvatar(); });
-  const tools = h("div.chat-tools", {}, autoBtn, playBtn, vocabBtn, zhToggle, romaToggle, avatarToggle);
+  const tools = h("div.chat-tools", {}, autoBtn, playBtn, stopBtn, vocabBtn, zhToggle, romaToggle, avatarToggle);
   const stage = h("div.avatar-stage", { hidden: true });
   let avatar = null;
   const msgs = h("div.msgs", { "aria-live": "polite" });
@@ -55,9 +57,6 @@ export async function mount(root) {
   const bottom = h("div.chat-bottom", { hidden: true }, pagerRow, viewRow, voiceRow, textRow, tools);
   const banner = h("div.err", { hidden: true, style: { margin: "8px 14px 0", borderRadius: "10px" } });
   wrap.append(h("div.chat-top", {}, levelSel, title, historyBtn, endBtn), banner, stage, msgs, bottom);
-  // 点任意朗读按钮时，让出播放器：结束整段播放
-  msgs.addEventListener("click", e => { if (e.target.closest(".spk")) stopReplay(false); }, true);
-
   const scrollDown = () => requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
   onFallback(() => toast("神经网络语音暂不可用，已改用浏览器朗读"));
 
@@ -96,29 +95,23 @@ export async function mount(root) {
     setAuto(false);
     if (S.busy || S.rec) { toast("等当前这句结束再播放"); return; }
     if (!S.messages.length) { toast("还没有可以播放的对话"); return; }
-    unlock(); stopSpeaking();
-    const run = S.replay = {};
-    playBtn.classList.add("on"); playBtn.textContent = "■ 停止播放";
-    const rows = [...msgs.querySelectorAll(".bubble-row")].filter(r => r._msg);
-    for (const row of rows) {
-      if (S.replay !== run) return;
-      row.classList.add("playing"); row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      const next = rows[rows.indexOf(row) + 1];
-      if (next) prefetch(next._msg.content, voiceOf(next._msg.role).voice);
-      await say(row._msg.content, voiceOf(row._msg.role));
-      row.classList.remove("playing");
-    }
-    if (S.replay === run) stopReplay(false);
+    stopSpeaking();
+    deck.play(async tape => {
+      const rows = [...msgs.querySelectorAll(".bubble-row")].filter(r => r._msg);
+      for (let i = 0; i < rows.length; i++) {
+        if (!await tape.ready()) return;
+        const row = rows[i], next = rows[i + 1];
+        row.classList.add("playing"); row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (next) prefetch(next._msg.content, voiceOf(next._msg.role).voice);
+        if (!await tape.say(row._msg.content, () => voiceOf(row._msg.role))) return;
+        row.classList.remove("playing");
+      }
+    });
   }
-  function stopReplay(silence = true) {
-    if (!S.replay) return;
-    S.replay = null; playBtn.classList.remove("on"); playBtn.textContent = "🎧 完整对话";
-    msgs.querySelectorAll(".playing").forEach(r => r.classList.remove("playing"));
-    if (silence) stopAll();
-  }
+  const stopReplay = () => deck.stop();
 
   /* ───── 翻译与罗马音 ───── */
-  const scrollIfIdle = () => { if (!S.replay) scrollDown(); };
+  const scrollIfIdle = () => { if (!deck.active) scrollDown(); };
   function refreshRow(row) {
     const m = row._msg; if (!m) return;
     const showZh = zhToggle.firstChild.checked;
