@@ -1,5 +1,5 @@
-"""调本机已登录的 Claude Code 命令行（订阅账户，不需要 API Key），按字流式返回。
-做法与 OmniTwin 的 llm_parser 一致：不传 ANTHROPIC_* 环境变量，否则占位符/过期 key 会让命令行放弃订阅登录。"""
+"""调本机已登录的 Claude Code 命令行（订阅 / Keystone 网关，不需要 API Key），按字流式返回。
+做法与 OmniTwin 的 llm_parser 一致：剥掉占位符/过期的 ANTHROPIC_*，但保留 Keystone 网关登录与模型别名。"""
 import asyncio
 import json
 import os
@@ -28,8 +28,35 @@ def claude_binary() -> str:
     return ""
 
 
+def _keystone_auth() -> dict:
+    """若进程环境里没有 Keystone 网关登录（AUTH_TOKEN/BASE_URL），从 token 文件补上。
+
+    服务常从没有 ANTHROPIC_* 的 shell / launchd 启动，此时 claude 子进程会退回
+    订阅登录并报「请重新登录」。这里只补齐缺失的变量，不覆盖已有环境变量。
+    """
+    out = {}
+    if not os.environ.get("ANTHROPIC_BASE_URL"):
+        out["ANTHROPIC_BASE_URL"] = "https://keystone.yiyaowang.com"
+    if not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        try:
+            tok = (Path.home() / ".claude-keystone-token").read_text("utf-8").strip()
+        except OSError:
+            tok = ""
+        if tok:
+            out["ANTHROPIC_AUTH_TOKEN"] = tok
+    return out
+
+
 def _env(binary: str) -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))}
+    # 不把 ANTHROPIC_* 传给 CLI：占位符/过期的 ANTHROPIC_API_KEY 会让它放弃订阅登录。
+    # 但走 Keystone 网关时，ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL 就是登录本身，
+    # 模型别名（DEFAULT_*_MODEL / SMALL_FAST）是网关把 haiku/sonnet/opus 映射到真实模型的关键，一起保留。
+    _keep = {"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+             "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+             "ANTHROPIC_SMALL_FAST_MODEL"}
+    env = {k: v for k, v in os.environ.items()
+           if k in _keep or not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))}
+    env.update(_keystone_auth())  # 补齐缺失的 Keystone 登录，避免回落到订阅
     extra = [str(Path(binary).resolve().parent), str(Path(binary).parent), "/opt/homebrew/bin", "/usr/local/bin",
              "/usr/bin", "/bin"]
     env["PATH"] = os.pathsep.join(dict.fromkeys(extra + env.get("PATH", "").split(os.pathsep)))
